@@ -1,0 +1,34 @@
+name: ako-film
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ako-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ako
+      POSTGRES_PASSWORD: ako_dev_password
+      POSTGRES_DB: ako_film
+    ports:
+      # host 5433 -> container 5432 (avoids clashing with a native Postgres on 5432)
+      - "5433:5432"
+    volumes:
+      - ako_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ako -d ako_film"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ako-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - ako_redisdata:/data
+
+volumes:
+  ako_pgdata:
+  ako_redisdata:

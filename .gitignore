@@ -1,0 +1,24 @@
+# dependencies
+node_modules
+
+# build
+/dist
+
+# env (secrets — never commit)
+.env
+.env.local
+.env.*.local
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# os / editor
+.DS_Store
+.idea
+.vscode
+
+# torrent engine runtime data (Phase 3 — downloaded media cache)
+/data
+/tmp-torrents
