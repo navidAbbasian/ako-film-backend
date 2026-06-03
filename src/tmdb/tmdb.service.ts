@@ -154,6 +154,17 @@ export class TmdbService {
         (r.videos?.results ?? []).find(
           (v) => v.site === 'YouTube' && v.type === 'Trailer',
         )?.key ?? null,
+      seasons:
+        mediaType === 'tv'
+          ? (r.seasons ?? [])
+              // Drop "Specials" (season 0) and empty seasons
+              .filter((s) => s.season_number > 0 && s.episode_count > 0)
+              .map((s) => ({
+                seasonNumber: s.season_number,
+                name: s.name,
+                episodeCount: s.episode_count,
+              }))
+          : [],
     };
   }
 }
@@ -184,6 +195,7 @@ interface RawDetail extends RawMedia {
     cast?: { name: string; character: string; profile_path: string | null }[];
   };
   videos?: { results?: { site: string; type: string; key: string }[] };
+  seasons?: { season_number: number; name: string; episode_count: number }[];
 }
 
 export interface MediaDetail {
@@ -201,4 +213,5 @@ export interface MediaDetail {
   genres: string[];
   cast: { name: string; character: string; profileUrl: string | null }[];
   trailerKey: string | null;
+  seasons: { seasonNumber: number; name: string; episodeCount: number }[];
 }
