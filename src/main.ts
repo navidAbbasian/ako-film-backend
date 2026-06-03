@@ -3,6 +3,19 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 
+// The BitTorrent wire/DHT layer occasionally throws on malformed peer data
+// (e.g. "not a number" from bencode). These are non-fatal per-peer faults —
+// log and keep the engine alive instead of letting them crash the process.
+const NON_FATAL = /(not a number|bencode|bittorrent|webtorrent|utp|ut_metadata)/i;
+process.on('uncaughtException', (err) => {
+  if (NON_FATAL.test(err.message) || NON_FATAL.test(err.stack ?? '')) {
+    Logger.warn(`Ignored non-fatal torrent error: ${err.message}`, 'Torrent');
+    return;
+  }
+  Logger.error(`Uncaught exception: ${err.message}`, err.stack, 'Process');
+  process.exit(1);
+});
+
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);

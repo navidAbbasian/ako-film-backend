@@ -8,6 +8,7 @@ import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 import { TmdbModule } from './tmdb/tmdb.module';
 import { StreamsModule } from './streams/streams.module';
+import { TorrentModule } from './torrent/torrent.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { StreamsModule } from './streams/streams.module';
     AuthModule,
     TmdbModule,
     StreamsModule,
+    TorrentModule,
   ],
   controllers: [AppController],
   providers: [AppService],
