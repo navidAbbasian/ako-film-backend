@@ -7,6 +7,7 @@ import { RedisModule } from './redis/redis.module';
 import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 import { TmdbModule } from './tmdb/tmdb.module';
+import { StreamsModule } from './streams/streams.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { TmdbModule } from './tmdb/tmdb.module';
     UsersModule,
     AuthModule,
     TmdbModule,
+    StreamsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
