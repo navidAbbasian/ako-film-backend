@@ -17,6 +17,13 @@ export class User {
   @Column()
   displayName: string;
 
+  /**
+   * "preset:<n>" for a built-in avatar, or a small data:image/… URL the
+   * browser resized before upload (≤ ~200 KB). Null = initials.
+   */
+  @Column({ type: 'text', nullable: true })
+  avatar: string | null;
+
   // Never returned to clients — see toPublic()
   @Column({ select: false })
   passwordHash: string;
@@ -30,7 +37,7 @@ export class User {
 
 export type PublicUser = Pick<
   User,
-  'id' | 'email' | 'displayName' | 'createdAt'
+  'id' | 'email' | 'displayName' | 'avatar' | 'createdAt'
 >;
 
 export function toPublicUser(user: User): PublicUser {
@@ -38,6 +45,7 @@ export function toPublicUser(user: User): PublicUser {
     id: user.id,
     email: user.email,
     displayName: user.displayName,
+    avatar: user.avatar ?? null,
     createdAt: user.createdAt,
   };
 }

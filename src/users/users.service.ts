@@ -23,6 +23,23 @@ export class UsersService {
       .getOne();
   }
 
+  async update(
+    id: string,
+    data: Partial<Pick<User, 'displayName' | 'avatar' | 'passwordHash'>>,
+  ): Promise<User | null> {
+    await this.users.update({ id }, data);
+    return this.findById(id);
+  }
+
+  /** Includes passwordHash — used to verify the current password. */
+  findByIdWithHash(id: string): Promise<User | null> {
+    return this.users
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .where('user.id = :id', { id })
+      .getOne();
+  }
+
   async create(data: {
     email: string;
     displayName: string;
