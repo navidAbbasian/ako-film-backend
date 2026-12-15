@@ -9,6 +9,9 @@ import { AuthModule } from './auth/auth.module';
 import { TmdbModule } from './tmdb/tmdb.module';
 import { StreamsModule } from './streams/streams.module';
 import { TorrentModule } from './torrent/torrent.module';
+import { SubtitlesModule } from './subtitles/subtitles.module';
+import { LibraryModule } from './library/library.module';
+import { DirectModule } from './direct/direct.module';
 
 @Module({
   imports: [
@@ -33,6 +36,9 @@ import { TorrentModule } from './torrent/torrent.module';
     TmdbModule,
     StreamsModule,
     TorrentModule,
+    SubtitlesModule,
+    LibraryModule,
+    DirectModule,
   ],
   controllers: [AppController],
   providers: [AppService],
