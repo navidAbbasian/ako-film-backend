@@ -405,6 +405,7 @@ export class TmdbService {
           name: e.name || fb?.name || '',
           overview: e.overview || fb?.overview || '',
           stillUrl: this.img(e.still_path ?? null, 'w300'),
+          stillHdUrl: this.img(e.still_path ?? null, 'w1280'),
           airDate: e.air_date ?? null,
           runtime: e.runtime ?? null,
           voteAverage: e.vote_average ?? 0,
