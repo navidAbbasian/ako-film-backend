@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 
 // The BitTorrent wire/DHT layer occasionally throws on malformed peer data
 // (e.g. "not a number" from bencode). These are non-fatal per-peer faults —
@@ -18,7 +19,11 @@ process.on('uncaughtException', (err) => {
 });
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Uploaded subtitle files arrive base64-encoded in JSON.
+  app.useBodyParser('json', { limit: '12mb' });
+  // Behind our reverse proxy (Next / nginx): trust X-Forwarded-For.
+  app.set('trust proxy', 'loopback');
   const config = app.get(ConfigService);
 
   // All routes live under /api

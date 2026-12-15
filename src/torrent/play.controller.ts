@@ -2,23 +2,43 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
+  HttpCode,
+  Inject,
   Logger,
   NotFoundException,
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Req,
   Res,
+  ServiceUnavailableException,
+  UnauthorizedException,
+  UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
-import { spawn } from 'child_process';
+import type Redis from 'ioredis';
 import { TorrentService } from './torrent.service';
+import { MediaService } from './media.service';
+import { PlayTokens } from './play-token';
 import { ResolveDto } from './play.dto';
-import type { WtFile } from './webtorrent.types';
+import type { WtFile, WtTorrent } from './webtorrent.types';
+import { REDIS_CLIENT } from '../redis/redis.module';
+import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
+import { clientIp, rateLimit } from '../common/rate-limit';
 
-// Containers a browser can play directly (with a compatible codec inside).
-const DIRECT_EXT = /\.(mp4|m4v|mov|webm)$/i;
+const MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/mp4',
+  webm: 'video/webm',
+  mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo',
+  ts: 'video/mp2t',
+};
 
 /**
  * Parse a single-range `Range: bytes=…` header (RFC 9110 §14.1.2).
@@ -50,31 +70,69 @@ export function parseRange(
 @Controller('play')
 export class PlayController {
   private readonly logger = new Logger(PlayController.name);
+  private readonly tokens: PlayTokens;
+  private readonly port: number;
+  private readonly requireLogin: boolean;
+  private readonly resolvePerMinute: number;
+  private readonly statsToken: string;
 
-  constructor(private readonly torrents: TorrentService) {}
+  constructor(
+    private readonly torrents: TorrentService,
+    private readonly media: MediaService,
+    config: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+  ) {
+    this.tokens = new PlayTokens(
+      config.get<string>('PLAY_TOKEN_SECRET') ||
+        config.get<string>('JWT_SECRET', 'change_me'),
+    );
+    this.port = Number(config.get('PORT')) || 4000;
+    this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
+    this.resolvePerMinute = Number(config.get('PLAY_RESOLVE_PER_MINUTE') ?? 20);
+    this.statsToken = config.get<string>('STATS_TOKEN') ?? '';
+  }
 
   /**
-   * Add the torrent, wait for metadata, and report the playable file.
-   * The web player then points its <video> at the stream URL below.
+   * Add the torrent, wait for metadata, pick the file and return signed
+   * URLs. The player then calls /probe to learn how to play it.
    */
   @Post('resolve')
-  async resolve(@Body() dto: ResolveDto) {
+  @HttpCode(200)
+  @UseGuards(OptionalJwtAuthGuard)
+  async resolve(@Body() dto: ResolveDto, @Req() req: Request) {
+    const user = (req as Request & { user?: { id: string } | null }).user;
+    if (this.requireLogin && !user) {
+      throw new UnauthorizedException('Log in to watch');
+    }
+    await rateLimit(
+      this.redis,
+      `resolve:${user?.id ?? clientIp(req)}`,
+      this.resolvePerMinute,
+      60,
+    );
+
     const torrent = await this.torrents.getOrAdd(dto.magnet).catch((err) => {
       throw new BadRequestException(
         `Could not open torrent: ${(err as Error).message}`,
       );
     });
-    const file = this.torrents.pickFile(torrent, dto.fileIdx);
+    const file = this.torrents.pickFile(
+      torrent,
+      dto.fileIdx,
+      dto.season,
+      dto.episode,
+    );
     if (!file) throw new NotFoundException('No playable file in torrent');
 
     const fileIdx = torrent.files.indexOf(file);
+    const token = this.tokens.sign(torrent.infoHash);
     return {
       infoHash: torrent.infoHash,
       name: torrent.name,
       fileIdx,
       fileName: file.name,
       fileSize: file.length,
-      mode: DIRECT_EXT.test(file.name) ? 'direct' : 'remux',
+      token,
       files: torrent.files.map((f, i) => ({
         idx: i,
         name: f.name,
@@ -83,121 +141,185 @@ export class PlayController {
     };
   }
 
+  /** Server load (for ops). Needs ?key=STATS_TOKEN, or a local request. */
+  @Get('stats')
+  stats(@Query('key') key: string | undefined, @Req() req: Request) {
+    const local =
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(
+        req.socket.remoteAddress ?? '',
+      ) && !req.headers['x-forwarded-for'];
+    if (!local && (!this.statsToken || key !== this.statsToken)) {
+      throw new ForbiddenException();
+    }
+    return { torrents: this.torrents.stats(), ffmpeg: this.media.load() };
+  }
+
   /** Live download/playback status for the progress UI. */
   @Get(':infoHash/status')
-  status(@Param('infoHash') infoHash: string) {
-    const torrent = this.torrents.getTorrent(infoHash);
-    if (!torrent) throw new NotFoundException('Torrent not active');
+  status(@Param('infoHash') infoHash: string, @Query('t') t?: string) {
+    const torrent = this.authorize(infoHash, t);
     this.torrents.touch(infoHash);
     return {
       progress: torrent.progress,
       downloaded: torrent.downloaded,
       downloadSpeed: torrent.downloadSpeed,
       numPeers: torrent.numPeers,
+      lowDisk: this.torrents.lowDisk,
     };
   }
 
-  /** Stream the file — Range/seek for direct, ffmpeg remux for MKV/AVI. */
-  @Get(':infoHash/:fileIdx')
-  stream(
+  /**
+   * Inspect codecs/duration/audio tracks and decide the playback mode.
+   * Uses ffprobe on our own loopback raw URL (seeks with Range requests).
+   */
+  @Get(':infoHash/:fileIdx/probe')
+  async probe(
     @Param('infoHash') infoHash: string,
     @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Query('t') t?: string,
+  ) {
+    const torrent = this.authorize(infoHash, t);
+    const file = this.file(torrent, fileIdx);
+    if (!this.media.available) {
+      return {
+        duration: 0,
+        video: null,
+        audio: [],
+        mode: /\.(mp4|m4v|webm)$/i.test(file.name) ? 'direct' : 'remux',
+        ffmpeg: false,
+      };
+    }
+    const info = await this.media
+      .probe(
+        `${torrent.infoHash}:${fileIdx}`,
+        this.loopbackUrl(torrent.infoHash, fileIdx),
+        file.name,
+      )
+      .catch((err) => {
+        this.logger.warn(`probe failed for ${file.name}: ${String(err)}`);
+        throw new ServiceUnavailableException(
+          'Could not read the video yet (too few peers?). Try again or pick another source.',
+        );
+      });
+    return { ...info, ffmpeg: true };
+  }
+
+  /** The file bytes with Range support → native seeking for direct mode. */
+  @Get(':infoHash/:fileIdx/raw')
+  raw(
+    @Param('infoHash') infoHash: string,
+    @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Query('t') t: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const torrent = this.torrents.getTorrent(infoHash);
-    if (!torrent)
-      throw new NotFoundException('Torrent not active — resolve first');
-    const file = torrent.files[fileIdx];
-    if (!file) throw new NotFoundException('File index out of range');
+    const torrent = this.authorize(infoHash, t);
+    const file = this.file(torrent, fileIdx);
     this.torrents.touch(infoHash);
 
-    if (DIRECT_EXT.test(file.name)) {
-      this.streamDirect(file, req, res);
-    } else {
-      this.streamRemux(file, req, res);
-    }
-  }
-
-  /** Byte-range streaming → native seek in the browser. */
-  private streamDirect(file: WtFile, req: Request, res: Response) {
     const size = file.length;
-    const range = req.headers.range;
-    const contentType = file.name.match(/\.webm$/i)
-      ? 'video/webm'
-      : 'video/mp4';
-
-    const parsed = range ? parseRange(range, size) : null;
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const contentType = MIME[ext] ?? 'application/octet-stream';
+    const parsed = req.headers.range
+      ? parseRange(req.headers.range, size)
+      : null;
     if (parsed === 'unsatisfiable') {
       res.status(416).set('Content-Range', `bytes */${size}`).end();
       return;
     }
-    if (parsed) {
-      const { start, end } = parsed;
-      res.status(206).set({
-        'Content-Range': `bytes ${start}-${end}/${size}`,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': end - start + 1,
-        'Content-Type': contentType,
-      });
-      this.pipe(file.createReadStream({ start, end }), res, req);
-    } else {
-      res.status(200).set({
-        'Content-Length': size,
-        'Accept-Ranges': 'bytes',
-        'Content-Type': contentType,
-      });
-      this.pipe(file.createReadStream(), res, req);
+    const { start, end } = parsed ?? { start: 0, end: size - 1 };
+    res.status(parsed ? 206 : 200).set({
+      ...(parsed ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1),
+      'Content-Type': contentType,
+      'Cache-Control': 'private, max-age=3600',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
     }
-  }
-
-  /**
-   * Remux MKV/AVI → fragmented MP4 on the fly (no re-encode, light on CPU).
-   * Forward playback works; full seek on remuxed files lands with HLS later.
-   */
-  private streamRemux(file: WtFile, req: Request, res: Response) {
-    res.status(200).set({
-      'Content-Type': 'video/mp4',
-      'Cache-Control': 'no-store',
-    });
-
-    const input = file.createReadStream();
-    const ff = spawn('ffmpeg', [
-      '-i',
-      'pipe:0',
-      '-c',
-      'copy',
-      '-movflags',
-      'frag_keyframe+empty_moov+default_base_moof',
-      '-f',
-      'mp4',
-      'pipe:1',
-    ]);
-
-    input.pipe(ff.stdin);
-    ff.stdout.pipe(res);
-    ff.stderr.on('data', () => {}); // swallow ffmpeg progress noise
-
-    const cleanup = () => {
-      (input as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-      ff.kill('SIGKILL');
-    };
-    ff.stdin.on('error', () => cleanup());
-    req.on('close', cleanup);
-    ff.on('error', (err) => {
-      this.logger.error(`ffmpeg failed: ${err.message}`);
-      if (!res.headersSent) res.status(500).end();
-    });
-  }
-
-  private pipe(stream: NodeJS.ReadableStream, res: Response, req: Request) {
+    const stream = this.torrents.createReader(torrent, file, start, end);
     stream.pipe(res);
-    const destroy = () =>
-      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-    req.on('close', destroy);
+    const destroy = () => stream.destroy();
+    res.on('close', destroy);
     stream.on('error', (err) => {
       this.logger.warn(`stream error: ${(err as Error).message}`);
       destroy();
+      res.destroy();
     });
+  }
+
+  /**
+   * Fragmented-MP4 stream produced by ffmpeg from `start` seconds with the
+   * chosen audio track. The player seeks by re-requesting with a new start.
+   * Copies the video when it is already H.264, re-encodes otherwise.
+   */
+  @Get(':infoHash/:fileIdx/live')
+  async live(
+    @Param('infoHash') infoHash: string,
+    @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Query('t') t: string | undefined,
+    @Query('start') startQ: string | undefined,
+    @Query('audio') audioQ: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const torrent = this.authorize(infoHash, t);
+    const file = this.file(torrent, fileIdx);
+    if (!this.media.available) {
+      throw new ServiceUnavailableException('Conversion is not available');
+    }
+    this.torrents.touch(infoHash);
+    const input = this.loopbackUrl(torrent.infoHash, fileIdx);
+    const info = await this.media
+      .probe(`${torrent.infoHash}:${fileIdx}`, input, file.name)
+      .catch(() => null);
+    const reencode = !info || info.mode === 'transcode';
+    if (!this.media.canStart(reencode)) {
+      throw new ServiceUnavailableException(
+        'The server is busy converting other videos. Please pick an H.264 (x264) source or try again shortly.',
+      );
+    }
+
+    const start = Math.max(0, Number(startQ) || 0);
+    const audio = Math.max(0, Number(audioQ) || 0);
+    const proc = this.media.start(input, { start, audio, reencode });
+    res.status(200).set({
+      'Content-Type': 'video/mp4',
+      'Cache-Control': 'no-store',
+      'X-Content-Start': String(start),
+    });
+    proc.stdout!.pipe(res);
+    const kill = () => proc.kill('SIGKILL');
+    req.on('close', kill);
+    res.on('close', kill);
+    proc.on('close', () => {
+      if (!res.writableEnded) res.end();
+    });
+  }
+
+  // ---- helpers ----
+
+  private authorize(infoHash: string, token: string | undefined): WtTorrent {
+    if (!this.tokens.verify(infoHash, token)) {
+      throw new ForbiddenException('Invalid or expired play token');
+    }
+    const torrent = this.torrents.getTorrent(infoHash);
+    if (!torrent) {
+      throw new NotFoundException('Torrent not active — resolve it again');
+    }
+    return torrent;
+  }
+
+  private file(torrent: WtTorrent, fileIdx: number): WtFile {
+    const file = torrent.files[fileIdx];
+    if (!file) throw new NotFoundException('File index out of range');
+    return file;
+  }
+
+  private loopbackUrl(infoHash: string, fileIdx: number): string {
+    const token = this.tokens.sign(infoHash);
+    return `http://127.0.0.1:${this.port}/api/play/${infoHash}/${fileIdx}/raw?t=${token}`;
   }
 }

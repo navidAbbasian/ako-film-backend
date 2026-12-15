@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class ResolveDto {
   @IsString()
@@ -8,4 +8,17 @@ export class ResolveDto {
   @IsInt()
   @Min(0)
   fileIdx?: number;
+
+  /** For series season packs: pick the file matching SxxEyy. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  season?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  episode?: number;
 }

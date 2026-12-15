@@ -4,17 +4,9 @@ import axios, { AxiosInstance } from 'axios';
 import type Redis from 'ioredis';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { buildProxyAgent } from '../common/proxy-agent';
+import { buildMagnet } from '../common/trackers';
 
 const CACHE_TTL_SECONDS = 60 * 60; // 1h — seeders/availability drift over time
-
-// Public trackers added to magnets so a client can actually find peers.
-const TRACKERS = [
-  'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.demonii.com:1337/announce',
-  'udp://tracker.openbittorrent.com:6969/announce',
-  'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.torrent.eu.org:451/announce',
-];
 
 export interface StreamOption {
   title: string; // human filename
@@ -26,6 +18,12 @@ export interface StreamOption {
   infoHash: string;
   fileIdx: number | null;
   magnet: string;
+  /** Video codec hint parsed from the name: h264 | hevc | av1 | unknown */
+  videoCodec: 'h264' | 'hevc' | 'av1' | 'unknown';
+  /** True when the browser can most likely play it without re-encoding. */
+  browserFriendly: boolean;
+  /** Release group (e.g. "YTS", "RARBG") — used to keep the same release across episodes. */
+  releaseGroup: string | null;
 }
 
 interface TorrentioStream {
@@ -33,6 +31,7 @@ interface TorrentioStream {
   title?: string;
   infoHash?: string;
   fileIdx?: number;
+  sources?: string[];
   behaviorHints?: { filename?: string };
 }
 
@@ -41,6 +40,7 @@ export class StreamsService {
   private readonly logger = new Logger(StreamsService.name);
   private readonly http: AxiosInstance;
   private readonly baseUrl: string;
+  private readonly exclude4k: boolean;
 
   constructor(
     config: ConfigService,
@@ -49,6 +49,9 @@ export class StreamsService {
     this.baseUrl = config
       .get<string>('TORRENTIO_BASE_URL', 'https://torrentio.strem.fun')
       .replace(/\/$/, '');
+
+    this.exclude4k =
+      config.get<string>('STREAMS_EXCLUDE_4K', 'true') !== 'false';
 
     const proxyUrl = config.get<string>('TORRENT_PROXY_URL');
     const agent = buildProxyAgent(proxyUrl);
@@ -87,7 +90,7 @@ export class StreamsService {
         ? `${imdbId}:${season ?? 1}:${episode ?? 1}`
         : imdbId;
 
-    const cacheKey = `streams:${torrentioType}:${id}`;
+    const cacheKey = `streams:v3:${torrentioType}:${id}`;
     const cached = await this.redis.get(cacheKey).catch(() => null);
     if (cached) return JSON.parse(cached) as StreamOption[];
 
@@ -108,6 +111,8 @@ export class StreamsService {
     const options = raw
       .filter((s) => s.infoHash)
       .map((s) => this.normalize(s))
+      // 4K and above: too heavy to stream/convert on demand for most users.
+      .filter((s) => !(this.exclude4k && s.quality === '4K'))
       .sort(
         (a, b) =>
           b.qualityRank - a.qualityRank || (b.seeders ?? 0) - (a.seeders ?? 0),
@@ -139,13 +144,22 @@ export class StreamsService {
       source: this.extract(title, /⚙️\s*([^\n]+)/)?.trim() ?? null,
       infoHash,
       fileIdx: typeof s.fileIdx === 'number' ? s.fileIdx : null,
-      magnet: this.buildMagnet(infoHash, filename),
+      magnet: buildMagnet(
+        infoHash,
+        filename,
+        (s.sources ?? [])
+          .filter((x) => x.startsWith('tracker:'))
+          .map((x) => x.slice('tracker:'.length)),
+      ),
+      ...StreamsService.codecInfo(`${filename} ${title}`),
+      releaseGroup: StreamsService.releaseGroup(filename),
     };
   }
 
   private detectQuality(text: string): { label: string; rank: number } {
     const t = text.toLowerCase();
-    if (/(2160p|4k|uhd)/.test(t)) return { label: '4K', rank: 4 };
+    if (/(4320p|8k|2160p|4k|uhd|1440p)/.test(t))
+      return { label: '4K', rank: 4 };
     if (/1080p/.test(t)) return { label: '1080p', rank: 3 };
     if (/720p/.test(t)) return { label: '720p', rank: 2 };
     if (/(480p|360p)/.test(t)) return { label: 'SD', rank: 1 };
@@ -164,10 +178,38 @@ export class StreamsService {
     return Number.isFinite(n) ? n : null;
   }
 
-  private buildMagnet(infoHash: string, name: string): string {
-    const trackers = TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join(
-      '',
+  /** Guess codecs from a release name (x265/HEVC, 10bit, DTS… need conversion). */
+  static codecInfo(text: string): {
+    videoCodec: StreamOption['videoCodec'];
+    browserFriendly: boolean;
+  } {
+    const t = text.toLowerCase();
+    const videoCodec: StreamOption['videoCodec'] = /(x265|h\.?265|hevc)/.test(t)
+      ? 'hevc'
+      : /\bav1\b/.test(t)
+        ? 'av1'
+        : /(x264|h\.?264|avc)/.test(t)
+          ? 'h264'
+          : 'unknown';
+    const hardAudio = /(\bdts\b|truehd|atmos|\bac3\b|\bdd\+?5|ddp|eac3)/.test(
+      t,
     );
-    return `magnet:?xt=urn:btih:${infoHash}&dn=${encodeURIComponent(name)}${trackers}`;
+    const tenBit = /10.?bit/.test(t);
+    return {
+      videoCodec,
+      browserFriendly:
+        (videoCodec === 'h264' || videoCodec === 'unknown') &&
+        !tenBit &&
+        !hardAudio,
+    };
+  }
+
+  /** "Show.S01E02.1080p.WEB.h264-GROUP.mkv" → "group" */
+  static releaseGroup(name: string): string | null {
+    const base = name.replace(/\.(mkv|mp4|avi|m4v|webm|mov|ts)$/i, '');
+    const m = /-([A-Za-z0-9]+)(?:\[[^\]]*\])?$/.exec(base);
+    if (m) return m[1].toLowerCase();
+    const b = /\[([A-Za-z0-9 .]+)\]$/.exec(base);
+    return b ? b[1].toLowerCase() : null;
   }
 }
