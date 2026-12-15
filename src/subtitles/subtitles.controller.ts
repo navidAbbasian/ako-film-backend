@@ -13,7 +13,8 @@ import {
 import type { Response } from 'express';
 import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { SubtitlesService } from './subtitles.service';
-import { parseBuffer, toVtt } from './subtitle-parse';
+import { parseBuffer, toSrt, toVtt } from './subtitle-parse';
+import { attachment } from '../common/download';
 
 class ParseDto {
   /** Base64 file contents (.srt/.vtt/.ass or a .zip). */
@@ -77,6 +78,24 @@ export class SubtitlesController {
       throw new NotFoundException(err.message);
     });
     res.type('text/vtt; charset=utf-8').send(toVtt(cues, Number(offset) || 0));
+  }
+
+  /** SRT download (UTF-8, Persian letters fixed), optional ?offset= and ?name=. */
+  @Get(':id/srt')
+  async srt(
+    @Param('id') id: string,
+    @Query('offset') offset: string | undefined,
+    @Query('name') name: string | undefined,
+    @Res() res: Response,
+  ) {
+    const cues = await this.subs.cues(id).catch((err: Error) => {
+      throw new NotFoundException(err.message);
+    });
+    const file = `${(name || 'subtitle').replace(/\.[a-z0-9]{2,4}$/i, '').slice(0, 150)}.fa.srt`;
+    res
+      .type('application/x-subrip; charset=utf-8')
+      .setHeader('Content-Disposition', attachment(file))
+      .send(toSrt(cues, Number(offset) || 0));
   }
 
   /** A subtitle file the user uploaded from their device → cues. */

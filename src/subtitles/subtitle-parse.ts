@@ -128,6 +128,21 @@ const vttTime = (s: number) => {
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}.${p(ms % 1000, 3)}`;
 };
 
+/** SubRip (.srt) text — what VLC / MX Player expect. UTF-8 with BOM. */
+export function toSrt(cues: Cue[], offset = 0): string {
+  const t = (s: number) => vttTime(s).replace('.', ',');
+  return (
+    '\uFEFF' +
+    cues
+      .filter((c) => c.e + offset > 0)
+      .map(
+        (c, i) => `${i + 1}\n${t(c.s + offset)} --> ${t(c.e + offset)}\n${c.t}`,
+      )
+      .join('\n\n') +
+    '\n'
+  );
+}
+
 /** WebVTT text; `offset` (seconds) shifts every cue. */
 export function toVtt(cues: Cue[], offset = 0): string {
   return (
