@@ -28,6 +28,7 @@ import { PlayTokens } from '../torrent/play-token';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
+import { attachment } from '../common/download';
 
 class DirectResolveDto {
   @IsString()
@@ -136,10 +137,13 @@ export class DirectController {
   async raw(
     @Param('id') id: string,
     @Query('t') t: string | undefined,
+    @Query('dl') dl: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const src = await this.authorize(id, t);
+    if (dl === '1')
+      res.setHeader('Content-Disposition', attachment(src.fileName));
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {
@@ -168,6 +172,29 @@ export class DirectController {
   }
 
   /** ffmpeg fragmented MP4 from `start` with the chosen audio track. */
+  /** Real start time for a live stream requested at ?start= (keyframe). */
+  @Get(':id/seek')
+  async seek(
+    @Param('id') id: string,
+    @Query('t') t: string | undefined,
+    @Query('start') startQ: string | undefined,
+  ) {
+    const src = await this.authorize(id, t);
+    const args = this.ffmpegInputArgs();
+    const info = await this.media
+      .probe(`direct:${id}`, src.url, src.fileName, args)
+      .catch(() => null);
+    const start = Math.max(0, Number(startQ) || 0);
+    return {
+      start: await this.media.seekPoint(
+        src.url,
+        start,
+        !info || info.mode === 'transcode',
+        args,
+      ),
+    };
+  }
+
   @Get(':id/live')
   async live(
     @Param('id') id: string,

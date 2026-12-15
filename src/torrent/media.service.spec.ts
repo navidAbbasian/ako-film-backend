@@ -87,3 +87,14 @@ describe('StreamsService name hints', () => {
     );
   });
 });
+
+describe('MediaService.parseFirstPts', () => {
+  it('reads the first video packet time from framecrc', () => {
+    const out =
+      '#tb 0: 1/1000\n#media_type 0: video\n0,      20000,      20000,       41,    12345, 0x1\n';
+    expect(MediaService.parseFirstPts(out)).toBe(20);
+  });
+  it('returns null on garbage', () => {
+    expect(MediaService.parseFirstPts('nothing')).toBeNull();
+  });
+});

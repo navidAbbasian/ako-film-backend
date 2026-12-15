@@ -29,6 +29,7 @@ import type { WtFile, WtTorrent } from './webtorrent.types';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
+import { attachment } from '../common/download';
 
 const MIME: Record<string, string> = {
   mp4: 'video/mp4',
@@ -210,11 +211,14 @@ export class PlayController {
     @Param('infoHash') infoHash: string,
     @Param('fileIdx', ParseIntPipe) fileIdx: number,
     @Query('t') t: string | undefined,
+    @Query('dl') dl: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
     const torrent = this.authorize(infoHash, t);
     const file = this.file(torrent, fileIdx);
+    // ?dl=1 → save as a file (download managers can resume with Range).
+    if (dl === '1') res.setHeader('Content-Disposition', attachment(file.name));
     this.torrents.touch(infoHash);
 
     const size = file.length;
@@ -255,6 +259,30 @@ export class PlayController {
    * chosen audio track. The player seeks by re-requesting with a new start.
    * Copies the video when it is already H.264, re-encodes otherwise.
    */
+  /** Real start time for a live stream requested at ?start= (keyframe). */
+  @Get(':infoHash/:fileIdx/seek')
+  async seek(
+    @Param('infoHash') infoHash: string,
+    @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Query('t') t: string | undefined,
+    @Query('start') startQ: string | undefined,
+  ) {
+    const torrent = this.authorize(infoHash, t);
+    const file = this.file(torrent, fileIdx);
+    const input = this.loopbackUrl(torrent.infoHash, fileIdx);
+    const info = await this.media
+      .probe(`${torrent.infoHash}:${fileIdx}`, input, file.name)
+      .catch(() => null);
+    const start = Math.max(0, Number(startQ) || 0);
+    return {
+      start: await this.media.seekPoint(
+        input,
+        start,
+        !info || info.mode === 'transcode',
+      ),
+    };
+  }
+
   @Get(':infoHash/:fileIdx/live')
   async live(
     @Param('infoHash') infoHash: string,

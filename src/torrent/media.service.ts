@@ -148,6 +148,62 @@ export class MediaService {
     return p;
   }
 
+  /**
+   * Where a live stream requested at `t` will really start.
+   * Re-encoding is frame-accurate (→ t). With copied video ffmpeg can only
+   * start at a keyframe, and which one depends on the container's index —
+   * so we ask ffmpeg itself: the same seek, stopping after the first video
+   * packet, and read that packet's timestamp.
+   */
+  async seekPoint(
+    inputUrl: string,
+    t: number,
+    reencode: boolean,
+    inputArgs: string[] = [],
+  ): Promise<number> {
+    if (reencode || t <= 0) return Math.max(0, t);
+    return new Promise<number>((resolve) => {
+      const proc = spawn(this.ffmpeg, [
+        '-v',
+        'error',
+        '-noaccurate_seek',
+        '-ss',
+        String(t),
+        ...inputArgs,
+        '-i',
+        inputUrl,
+        '-map',
+        '0:v:0',
+        '-c',
+        'copy',
+        '-frames:v',
+        '1',
+        '-copyts',
+        '-f',
+        'framecrc',
+        '-',
+      ]);
+      let out = '';
+      proc.stdout.on('data', (d: Buffer) => (out += d.toString()));
+      const timer = setTimeout(() => proc.kill('SIGKILL'), 30_000);
+      proc.on('close', () => {
+        clearTimeout(timer);
+        resolve(MediaService.parseFirstPts(out) ?? t);
+      });
+      proc.on('error', () => resolve(t));
+    });
+  }
+
+  /** framecrc output → first packet time in seconds (null if unparsable). */
+  static parseFirstPts(framecrc: string): number | null {
+    const tb = /^#tb 0: (\d+)\/(\d+)/m.exec(framecrc);
+    const pkt = framecrc.split('\n').find((l) => /^\s*0\s*,/.test(l));
+    if (!tb || !pkt) return null;
+    const pts = Number(pkt.split(',')[2]);
+    const sec = (pts * Number(tb[1])) / Number(tb[2]);
+    return Number.isFinite(sec) && sec >= 0 ? sec : null;
+  }
+
   /** Whether a new job of this kind may start (server-wide CPU guard). */
   canStart(reencode: boolean): boolean {
     return reencode
@@ -179,6 +235,11 @@ export class MediaService {
       '-hide_banner',
       '-loglevel',
       'error',
+      // With copied video the output can only start at a keyframe; without
+      // this, audio starts exactly at -ss while video starts at the earlier
+      // keyframe → audio/video out of sync by up to a GOP after each seek.
+      // (seekPoint() gives the player the real keyframe time.)
+      ...(reencode ? [] : ['-noaccurate_seek']),
       '-ss',
       String(Math.max(0, opts.start)),
       ...inputArgs,
