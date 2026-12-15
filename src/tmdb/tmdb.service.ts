@@ -43,10 +43,9 @@ export class TmdbService {
   // ---- public API ----
 
   async trending(language?: string): Promise<MediaSummary[]> {
-    const data = await this.get<{ results: RawMedia[] }>(
-      '/trending/all/week',
-      { language: language ?? this.language },
-    );
+    const data = await this.get<{ results: RawMedia[] }>('/trending/all/week', {
+      language: language ?? this.language,
+    });
     return data.results
       .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
       .map((r) => this.toSummary(r));

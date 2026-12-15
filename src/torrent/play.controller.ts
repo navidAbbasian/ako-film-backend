@@ -20,6 +20,33 @@ import type { WtFile } from './webtorrent.types';
 // Containers a browser can play directly (with a compatible codec inside).
 const DIRECT_EXT = /\.(mp4|m4v|mov|webm)$/i;
 
+/**
+ * Parse a single-range `Range: bytes=…` header (RFC 9110 §14.1.2).
+ * Returns null when absent/malformed (serve the whole file), or
+ * 'unsatisfiable' when the range lies outside the file.
+ */
+export function parseRange(
+  header: string,
+  size: number,
+): { start: number; end: number } | 'unsatisfiable' | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start: number;
+  let end: number;
+  if (m[1] === '') {
+    // Suffix range: the last N bytes.
+    const n = parseInt(m[2], 10);
+    if (n === 0) return 'unsatisfiable';
+    start = Math.max(0, size - n);
+    end = size - 1;
+  } else {
+    start = parseInt(m[1], 10);
+    end = m[2] === '' ? size - 1 : Math.min(parseInt(m[2], 10), size - 1);
+  }
+  if (start >= size || start > end) return 'unsatisfiable';
+  return { start, end };
+}
+
 @Controller('play')
 export class PlayController {
   private readonly logger = new Logger(PlayController.name);
@@ -79,7 +106,8 @@ export class PlayController {
     @Res() res: Response,
   ) {
     const torrent = this.torrents.getTorrent(infoHash);
-    if (!torrent) throw new NotFoundException('Torrent not active — resolve first');
+    if (!torrent)
+      throw new NotFoundException('Torrent not active — resolve first');
     const file = torrent.files[fileIdx];
     if (!file) throw new NotFoundException('File index out of range');
     this.torrents.touch(infoHash);
@@ -99,14 +127,13 @@ export class PlayController {
       ? 'video/webm'
       : 'video/mp4';
 
-    if (range) {
-      const match = /bytes=(\d*)-(\d*)/.exec(range);
-      const start = match && match[1] ? parseInt(match[1], 10) : 0;
-      const end = match && match[2] ? parseInt(match[2], 10) : size - 1;
-      if (start >= size || end >= size) {
-        res.status(416).set('Content-Range', `bytes */${size}`).end();
-        return;
-      }
+    const parsed = range ? parseRange(range, size) : null;
+    if (parsed === 'unsatisfiable') {
+      res.status(416).set('Content-Range', `bytes */${size}`).end();
+      return;
+    }
+    if (parsed) {
+      const { start, end } = parsed;
       res.status(206).set({
         'Content-Range': `bytes ${start}-${end}/${size}`,
         'Accept-Ranges': 'bytes',
@@ -136,10 +163,14 @@ export class PlayController {
 
     const input = file.createReadStream();
     const ff = spawn('ffmpeg', [
-      '-i', 'pipe:0',
-      '-c', 'copy',
-      '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
-      '-f', 'mp4',
+      '-i',
+      'pipe:0',
+      '-c',
+      'copy',
+      '-movflags',
+      'frag_keyframe+empty_moov+default_base_moof',
+      '-f',
+      'mp4',
       'pipe:1',
     ]);
 
@@ -159,11 +190,7 @@ export class PlayController {
     });
   }
 
-  private pipe(
-    stream: NodeJS.ReadableStream,
-    res: Response,
-    req: Request,
-  ) {
+  private pipe(stream: NodeJS.ReadableStream, res: Response, req: Request) {
     stream.pipe(res);
     const destroy = () =>
       (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();

@@ -6,7 +6,8 @@ import { AppModule } from './app.module';
 // The BitTorrent wire/DHT layer occasionally throws on malformed peer data
 // (e.g. "not a number" from bencode). These are non-fatal per-peer faults —
 // log and keep the engine alive instead of letting them crash the process.
-const NON_FATAL = /(not a number|bencode|bittorrent|webtorrent|utp|ut_metadata)/i;
+const NON_FATAL =
+  /(not a number|bencode|bittorrent|webtorrent|utp|ut_metadata)/i;
 process.on('uncaughtException', (err) => {
   if (NON_FATAL.test(err.message) || NON_FATAL.test(err.stack ?? '')) {
     Logger.warn(`Ignored non-fatal torrent error: ${err.message}`, 'Torrent');
@@ -24,9 +25,7 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   // Validate & strip incoming DTOs automatically
-  app.useGlobalPipes(
-    new ValidationPipe({ whitelist: true, transform: true }),
-  );
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
   // Allow the web app to call us
   const origins = (config.get<string>('CORS_ORIGIN') ?? 'http://localhost:3000')
@@ -36,6 +35,9 @@ async function bootstrap() {
 
   const port = config.get<number>('PORT') ?? 4000;
   await app.listen(port);
-  Logger.log(`🎬 Ako Film API running on http://localhost:${port}/api`, 'Bootstrap');
+  Logger.log(
+    `🎬 Ako Film API running on http://localhost:${port}/api`,
+    'Bootstrap',
+  );
 }
 void bootstrap();

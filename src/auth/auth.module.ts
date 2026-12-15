@@ -17,10 +17,7 @@ import { JwtStrategy } from './jwt.strategy';
         secret: config.get<string>('JWT_SECRET', 'change_me'),
         signOptions: {
           // cast: @types/ms types expiresIn as a template-literal union
-          expiresIn: config.get<string>(
-            'JWT_EXPIRES_IN',
-            '7d',
-          ) as `${number}d`,
+          expiresIn: config.get<string>('JWT_EXPIRES_IN', '7d') as `${number}d`,
         },
       }),
     }),

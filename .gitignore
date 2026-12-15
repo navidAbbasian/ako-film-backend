@@ -22,3 +22,4 @@ pnpm-debug.log*
 # torrent engine runtime data (Phase 3 — downloaded media cache)
 /data
 /tmp-torrents
+*.tsbuildinfo

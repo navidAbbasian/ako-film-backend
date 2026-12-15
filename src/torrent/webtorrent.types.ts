@@ -8,7 +8,10 @@ export interface WtFile {
   length: number;
   downloaded: number;
   path: string;
-  createReadStream(opts?: { start?: number; end?: number }): NodeJS.ReadableStream;
+  createReadStream(opts?: {
+    start?: number;
+    end?: number;
+  }): NodeJS.ReadableStream;
   select(): void;
   deselect(): void;
 }
@@ -23,10 +26,7 @@ export interface WtTorrent {
   progress: number;
   ready: boolean;
   files: WtFile[];
-  destroy(
-    opts?: { destroyStore?: boolean },
-    cb?: () => void,
-  ): void;
+  destroy(opts?: { destroyStore?: boolean }, cb?: () => void): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
 }
 
