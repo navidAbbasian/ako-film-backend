@@ -1,7 +1,26 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsString, MinLength, MaxLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MinLength,
+  MaxLength,
+} from 'class-validator';
 
-export class RegisterDto {
+/** Captcha fields shared by login and register. */
+class CaptchaFields {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  captchaId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  captchaAnswer?: string;
+}
+
+export class RegisterDto extends CaptchaFields {
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
@@ -19,7 +38,7 @@ export class RegisterDto {
   password: string;
 }
 
-export class LoginDto {
+export class LoginDto extends CaptchaFields {
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
