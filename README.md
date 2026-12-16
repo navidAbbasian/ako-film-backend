@@ -38,6 +38,7 @@ All media routes accept `?lang=en|fa`.
 | GET | `/api/play/:hash/:idx/probe?t=` | ffprobe → `mode: direct\|remux\|transcode`, duration, audio tracks |
 | GET | `/api/play/:hash/:idx/raw?t=` | file bytes with Range (direct mode) |
 | GET | `/api/play/:hash/:idx/live?t=&start=&audio=` | ffmpeg fragmented MP4 from `start` s (remux, or H.264 re-encode for HEVC/10-bit) |
+| GET | `/api/play/:hash/:idx/hls/index.m3u8?t=&audio=` | HLS (VOD) playlist; segments `hls/:audio/:n.ts` made on demand (copy at MKV keyframes, or re-encode on a 2/2/4 s grid). Used for iPhone/Safari (`HLS_MODE`) |
 | GET | `/api/play/:hash/status?t=` | peers / speed / progress |
 | GET | `/api/play/stats?key=` | engine + ffmpeg load (`STATS_TOKEN`, or localhost) |
 | GET | `/api/subtitles?type=&imdbId=&season=&episode=&langs=fa,en&release=` | OpenSubtitles + SubDL, ranked by release match |
@@ -90,5 +91,6 @@ pnpm start:dev              # http://localhost:4000/api
 - **Phase 1** — metadata (TMDB) + user accounts ✅
 - **Phase 2** — stream discovery via Torrentio API ✅
 - **Phase 3** — self-hosted torrent engine (HTTP range streaming + ffmpeg conversion) ✅
+- **HLS** — on-demand HLS for iPhone/Safari (`HLS_MODE`), MKV keyframe index, segment cache ✅
 - **Phase 4** — Persian subtitles ✅
 - **Phase 5** — own scraper + Persian / dubbed content

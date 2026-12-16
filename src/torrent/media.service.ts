@@ -249,28 +249,9 @@ export class MediaService {
       '0:v:0',
       '-map',
       `0:a:${Math.max(0, opts.audio)}?`,
-      ...(reencode
-        ? [
-            '-c:v',
-            'libx264',
-            '-preset',
-            this.preset,
-            '-crf',
-            '23',
-            '-pix_fmt',
-            'yuv420p',
-            '-vf',
-            `scale=-2:'min(${this.maxHeight},ih)'`,
-            '-g',
-            '48',
-          ]
-        : ['-c:v', 'copy']),
-      '-c:a',
-      'aac',
-      '-ac',
-      '2',
-      '-b:a',
-      '160k',
+      ...this.videoArgs(reencode),
+      ...(reencode ? ['-g', '48'] : []),
+      ...this.audioArgs(),
       '-sn',
       '-dn',
       '-f',
@@ -279,6 +260,38 @@ export class MediaService {
       'frag_keyframe+empty_moov+default_base_moof',
       'pipe:1',
     ];
+    return this.spawnTracked(args, reencode);
+  }
+
+  /** Video encoder arguments: H.264 capped at maxHeight, or copy. */
+  videoArgs(reencode: boolean): string[] {
+    return reencode
+      ? [
+          '-c:v',
+          'libx264',
+          '-preset',
+          this.preset,
+          '-crf',
+          '23',
+          '-pix_fmt',
+          'yuv420p',
+          '-vf',
+          `scale=-2:'min(${this.maxHeight},ih)'`,
+        ]
+      : ['-c:v', 'copy'];
+  }
+
+  /** Stereo AAC — plays everywhere. */
+  audioArgs(): string[] {
+    return ['-c:a', 'aac', '-ac', '2', '-b:a', '160k'];
+  }
+
+  get ffmpegPath(): string {
+    return this.ffmpeg;
+  }
+
+  /** Spawn ffmpeg and count it against the server-wide job limits. */
+  spawnTracked(args: string[], reencode: boolean): ChildProcess {
     const proc = spawn(this.ffmpeg, args);
     if (reencode) this.transcodes++;
     else this.remuxes++;

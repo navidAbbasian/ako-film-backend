@@ -23,6 +23,7 @@ import type { Request, Response } from 'express';
 import type Redis from 'ioredis';
 import { TorrentService } from './torrent.service';
 import { MediaService } from './media.service';
+import { HlsService } from './hls.service';
 import { PlayTokens } from './play-token';
 import { ResolveDto } from './play.dto';
 import type { WtFile, WtTorrent } from './webtorrent.types';
@@ -77,10 +78,13 @@ export class PlayController {
   private readonly requireLogin: boolean;
   private readonly resolvePerMinute: number;
   private readonly statsToken: string;
+  /** Who gets HLS: 'apple' (iOS/Safari only), 'all', or 'off'. */
+  private readonly hlsMode: string;
 
   constructor(
     private readonly torrents: TorrentService,
     private readonly media: MediaService,
+    private readonly hls: HlsService,
     config: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {
@@ -91,6 +95,7 @@ export class PlayController {
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
     this.resolvePerMinute = Number(config.get('PLAY_RESOLVE_PER_MINUTE') ?? 20);
     this.statsToken = config.get<string>('STATS_TOKEN') ?? '';
+    this.hlsMode = config.get<string>('HLS_MODE') || 'apple';
   }
 
   /**
@@ -202,7 +207,7 @@ export class PlayController {
           'Could not read the video yet (too few peers?). Try again or pick another source.',
         );
       });
-    return { ...info, ffmpeg: true };
+    return { ...info, ffmpeg: true, hls: this.hlsMode };
   }
 
   /** The file bytes with Range support → native seeking for direct mode. */
@@ -281,6 +286,91 @@ export class PlayController {
         !info || info.mode === 'transcode',
       ),
     };
+  }
+
+  /** HLS playlist (VOD) for files that need remux/transcode. */
+  @Get(':infoHash/:fileIdx/hls/index.m3u8')
+  async hlsPlaylist(
+    @Param('infoHash') infoHash: string,
+    @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Query('t') t: string | undefined,
+    @Query('audio') audioQ: string | undefined,
+    @Res() res: Response,
+  ) {
+    const torrent = this.authorize(infoHash, t);
+    const plan = await this.hlsPlan(torrent, fileIdx);
+    const audio = Math.max(0, Number(audioQ) || 0);
+    res
+      .status(200)
+      .type('application/vnd.apple.mpegurl')
+      .set('Cache-Control', 'no-store')
+      .send(
+        this.hls.playlist(plan, audio, `?t=${encodeURIComponent(t ?? '')}`),
+      );
+  }
+
+  /** One HLS segment (MPEG-TS), produced on demand. */
+  @Get(':infoHash/:fileIdx/hls/:audio/:segment')
+  async hlsSegment(
+    @Param('infoHash') infoHash: string,
+    @Param('fileIdx', ParseIntPipe) fileIdx: number,
+    @Param('audio', ParseIntPipe) audio: number,
+    @Param('segment') segment: string,
+    @Query('t') t: string | undefined,
+    @Res() res: Response,
+  ) {
+    const torrent = this.authorize(infoHash, t);
+    const m = /^(\d+)\.ts$/.exec(segment);
+    if (!m) throw new NotFoundException();
+    this.torrents.touch(infoHash);
+    const plan = await this.hlsPlan(torrent, fileIdx);
+    const file = await this.hls
+      .segment(
+        `${torrent.infoHash}-${fileIdx}`,
+        audio,
+        Number(m[1]),
+        plan,
+        this.loopbackUrl(torrent.infoHash, fileIdx),
+      )
+      .catch((err: Error) => {
+        if (err.message === 'busy') {
+          throw new ServiceUnavailableException(
+            'The server is busy converting other videos. Please try again shortly.',
+          );
+        }
+        throw new NotFoundException(err.message);
+      });
+    res.set({
+      'Content-Type': 'video/mp2t',
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.sendFile(file);
+  }
+
+  private async hlsPlan(torrent: WtTorrent, fileIdx: number) {
+    const file = this.file(torrent, fileIdx);
+    const input = this.loopbackUrl(torrent.infoHash, fileIdx);
+    const info = await this.media
+      .probe(`${torrent.infoHash}:${fileIdx}`, input, file.name)
+      .catch(() => {
+        throw new ServiceUnavailableException(
+          'Could not read the video yet. Try again shortly.',
+        );
+      });
+    const readRange = async (start: number, end: number) => {
+      const r = await fetch(input, {
+        headers: { Range: `bytes=${start}-${end}` },
+      });
+      if (!r.ok) throw new Error(`range ${r.status}`);
+      return Buffer.from(await r.arrayBuffer());
+    };
+    return this.hls.plan(
+      `${torrent.infoHash}-${fileIdx}`,
+      info,
+      file.name,
+      readRange,
+      file.length,
+    );
   }
 
   @Get(':infoHash/:fileIdx/live')

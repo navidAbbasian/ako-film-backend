@@ -9,6 +9,7 @@ import {
   Logger,
   NotFoundException,
   Param,
+  ParseIntPipe,
   Post,
   Query,
   Req,
@@ -24,6 +25,7 @@ import type Redis from 'ioredis';
 import { IsString, Matches } from 'class-validator';
 import { CcloudService } from './ccloud.service';
 import { MediaService } from '../torrent/media.service';
+import { HlsService } from '../torrent/hls.service';
 import { PlayTokens } from '../torrent/play-token';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
@@ -57,10 +59,12 @@ export class DirectController {
   private readonly logger = new Logger(DirectController.name);
   private readonly tokens: PlayTokens;
   private readonly requireLogin: boolean;
+  private readonly hlsMode: string;
 
   constructor(
     private readonly ccloud: CcloudService,
     private readonly media: MediaService,
+    private readonly hls: HlsService,
     config: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {
@@ -68,6 +72,7 @@ export class DirectController {
       requireSecret(config, 'PLAY_TOKEN_SECRET', 'JWT_SECRET'),
     );
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
+    this.hlsMode = config.get<string>('HLS_MODE') || 'apple';
   }
 
   /** GET /api/direct?type=movie|tv&title=…&year=…&season=…&episode=… */
@@ -129,7 +134,7 @@ export class DirectController {
           'Could not read this file. Try another source.',
         );
       });
-    return { ...info, ffmpeg: true };
+    return { ...info, ffmpeg: true, hls: this.hlsMode };
   }
 
   /** Range-forwarding proxy (HTTPS for HTTP-only hosts, native seeking). */
@@ -172,6 +177,98 @@ export class DirectController {
   }
 
   /** ffmpeg fragmented MP4 from `start` with the chosen audio track. */
+  /** HLS playlist for a direct file (same as the torrent endpoints). */
+  @Get(':id/hls/index.m3u8')
+  async hlsPlaylist(
+    @Param('id') id: string,
+    @Query('t') t: string | undefined,
+    @Query('audio') audioQ: string | undefined,
+    @Res() res: Response,
+  ) {
+    const src = await this.authorize(id, t);
+    const plan = await this.hlsPlan(id, src);
+    res
+      .status(200)
+      .type('application/vnd.apple.mpegurl')
+      .set('Cache-Control', 'no-store')
+      .send(
+        this.hls.playlist(
+          plan,
+          Math.max(0, Number(audioQ) || 0),
+          `?t=${encodeURIComponent(t ?? '')}`,
+        ),
+      );
+  }
+
+  @Get(':id/hls/:audio/:segment')
+  async hlsSegment(
+    @Param('id') id: string,
+    @Param('audio', ParseIntPipe) audio: number,
+    @Param('segment') segment: string,
+    @Query('t') t: string | undefined,
+    @Res() res: Response,
+  ) {
+    const src = await this.authorize(id, t);
+    const m = /^(\d+)\.ts$/.exec(segment);
+    if (!m) throw new NotFoundException();
+    const plan = await this.hlsPlan(id, src);
+    const file = await this.hls
+      .segment(
+        `direct-${id}`,
+        audio,
+        Number(m[1]),
+        plan,
+        src.url,
+        this.ffmpegInputArgs(),
+      )
+      .catch((err: Error) => {
+        if (err.message === 'busy') {
+          throw new ServiceUnavailableException(
+            'The server is busy converting other videos. Please try again shortly.',
+          );
+        }
+        throw new NotFoundException(err.message);
+      });
+    res.set({
+      'Content-Type': 'video/mp2t',
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.sendFile(file);
+  }
+
+  private async hlsPlan(id: string, src: { url: string; fileName: string }) {
+    const args = this.ffmpegInputArgs();
+    const info = await this.media
+      .probe(`direct:${id}`, src.url, src.fileName, args)
+      .catch(() => {
+        throw new ServiceUnavailableException(
+          'Could not read this file. Try another source.',
+        );
+      });
+    const agent = this.ccloud.httpAgent;
+    const size = await axios
+      .head(src.url, {
+        timeout: 15000,
+        maxRedirects: 5,
+        httpAgent: agent,
+        httpsAgent: agent,
+      })
+      .then((r) => Number(r.headers['content-length']) || 0)
+      .catch(() => 0);
+    const readRange = async (start: number, end: number) => {
+      const r = await axios.get<ArrayBuffer>(src.url, {
+        responseType: 'arraybuffer',
+        timeout: 30000,
+        maxRedirects: 5,
+        httpAgent: agent,
+        httpsAgent: agent,
+        headers: { Range: `bytes=${start}-${end}` },
+      });
+      return Buffer.from(r.data);
+    };
+    return this.hls.plan(`direct-${id}`, info, src.fileName, readRange, size);
+  }
+
   /** Real start time for a live stream requested at ?start= (keyframe). */
   @Get(':id/seek')
   async seek(
