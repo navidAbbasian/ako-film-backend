@@ -29,6 +29,7 @@ import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
 import { attachment } from '../common/download';
+import { requireSecret } from '../common/secrets';
 
 class DirectResolveDto {
   @IsString()
@@ -64,8 +65,7 @@ export class DirectController {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {
     this.tokens = new PlayTokens(
-      config.get<string>('PLAY_TOKEN_SECRET') ||
-        config.get<string>('JWT_SECRET', 'change_me'),
+      requireSecret(config, 'PLAY_TOKEN_SECRET', 'JWT_SECRET'),
     );
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
   }

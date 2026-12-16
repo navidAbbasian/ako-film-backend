@@ -17,7 +17,11 @@
     "test:watch": "vitest --project unit",
     "test:cov": "vitest run --project unit --coverage",
     "test:smoke": "node test/smoke-torrent.mjs",
-    "test:e2e": "vitest run --project e2e"
+    "test:e2e": "vitest run --project e2e",
+    "typeorm": "typeorm -d dist/database/data-source.js",
+    "migration:generate": "nest build && typeorm -d dist/database/data-source.js migration:generate",
+    "migration:run": "nest build && typeorm -d dist/database/data-source.js migration:run",
+    "migration:revert": "nest build && typeorm -d dist/database/data-source.js migration:revert"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
@@ -32,6 +36,7 @@
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "helmet": "^9.0.0",
     "https-proxy-agent": "^9.1.0",
     "iconv-lite": "^0.7.3",
     "ioredis": "^6.1.1",

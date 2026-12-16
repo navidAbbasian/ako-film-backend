@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { UsersService } from '../users/users.service';
+import { requireSecret } from '../common/secrets';
 import { PublicUser, toPublicUser } from '../users/user.entity';
 
 export interface JwtPayload {
@@ -23,7 +24,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         ExtractJwt.fromHeader('x-auth-token'),
       ]),
       ignoreExpiration: false,
-      secretOrKey: config.get<string>('JWT_SECRET', 'change_me'),
+      secretOrKey: requireSecret(config, 'JWT_SECRET'),
     });
   }
 

@@ -30,6 +30,7 @@ import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
 import { attachment } from '../common/download';
+import { requireSecret } from '../common/secrets';
 
 const MIME: Record<string, string> = {
   mp4: 'video/mp4',
@@ -84,8 +85,7 @@ export class PlayController {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {
     this.tokens = new PlayTokens(
-      config.get<string>('PLAY_TOKEN_SECRET') ||
-        config.get<string>('JWT_SECRET', 'change_me'),
+      requireSecret(config, 'PLAY_TOKEN_SECRET', 'JWT_SECRET'),
     );
     this.port = Number(config.get('PORT')) || 4000;
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';

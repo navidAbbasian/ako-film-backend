@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
@@ -22,9 +23,22 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // Uploaded subtitle files arrive base64-encoded in JSON.
   app.useBodyParser('json', { limit: '12mb' });
-  // Behind our reverse proxy (Next / nginx): trust X-Forwarded-For.
-  app.set('trust proxy', 'loopback');
+  // Which proxies may set X-Forwarded-For (rate limits use the client IP).
+  // Docker/compose: "loopback, uniquelocal" so the reverse proxy container counts.
+  app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
   const config = app.get(ConfigService);
+
+  // Security headers. This is a JSON/video API (no HTML), so no CSP; media
+  // must stay loadable by the site's <video> → cross-origin resource policy
+  // "same-site" (site and API share the domain behind the reverse proxy).
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      crossOriginEmbedderPolicy: false,
+    }),
+  );
+  app.disable('x-powered-by');
 
   // All routes live under /api
   app.setGlobalPrefix('api');
