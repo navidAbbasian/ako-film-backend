@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { dataSourceOptions } from './database/data-source';
 import { RedisModule } from './redis/redis.module';
 import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
@@ -19,15 +20,17 @@ import { DirectModule } from './direct/direct.module';
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        type: 'postgres',
-        host: config.get<string>('DB_HOST', 'localhost'),
-        port: config.get<number>('DB_PORT', 5432),
-        username: config.get<string>('DB_USER', 'ako'),
-        password: config.get<string>('DB_PASSWORD', 'ako_dev_password'),
-        database: config.get<string>('DB_NAME', 'ako_film'),
-        autoLoadEntities: true,
-        // Dev only: auto-create tables. Replace with migrations before production.
-        synchronize: config.get<string>('NODE_ENV') !== 'production',
+        ...dataSourceOptions({
+          DB_HOST: config.get<string>('DB_HOST'),
+          DB_PORT: config.get<string>('DB_PORT'),
+          DB_USER: config.get<string>('DB_USER'),
+          DB_PASSWORD: config.get<string>('DB_PASSWORD'),
+          DB_NAME: config.get<string>('DB_NAME'),
+        }),
+        // Pending migrations are applied at boot (idempotent, in a transaction).
+        migrationsRun:
+          config.get<string>('DB_MIGRATIONS_RUN', 'true') !== 'false',
+        migrationsTransactionMode: 'each',
       }),
     }),
     RedisModule,
