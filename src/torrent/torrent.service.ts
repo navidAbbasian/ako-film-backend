@@ -76,7 +76,8 @@ export class TorrentService implements OnModuleInit, OnModuleDestroy {
     this.client = new WebTorrent({
       maxConns: this.maxConns,
       ...(this.torrentPort
-        ? { torrentPort: this.torrentPort, dhtPort: this.torrentPort }
+        ? // TCP + uTP (UDP) use torrentPort; DHT needs its own UDP port.
+          { torrentPort: this.torrentPort, dhtPort: this.torrentPort + 1 }
         : {}),
       uploadLimit:
         Number.isFinite(this.uploadLimitKb) && this.uploadLimitKb >= 0
