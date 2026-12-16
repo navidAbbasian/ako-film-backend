@@ -64,6 +64,10 @@ All media routes accept `?lang=en|fa`.
 - Open `TORRENT_PORT` (TCP+UDP) in the firewall for more peers.
 - Media URLs are signed (`?t=`, 12 h) so the engine can't be used as an open proxy; `resolve` is rate-limited per user/IP.
 
+## Production
+
+See [deploy/README.md](deploy/README.md) — one command with Docker Compose (HTTPS, migrations, daily DB backups).
+
 ## Dev quick start
 
 ```bash

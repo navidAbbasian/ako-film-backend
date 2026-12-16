@@ -1,0 +1,133 @@
+# Production stack for Ako Film on one server.
+#
+#   Layout expected on the server (both repos side by side):
+#     ~/ako/ako-film-backend   (this repo — run compose from ./deploy)
+#     ~/ako/ako-film-frontend
+#
+#   cp .env.prod.example .env && nano .env      # fill in every value
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+name: ako-film-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  # HTTPS (automatic Let's Encrypt) + routing: /api → api, everything else → web
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [web, api]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+  web:
+    build:
+      context: ../../ako-film-frontend
+      args: { BACKEND_URL: "http://api:4000" }
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://api:4000
+    depends_on:
+      api: { condition: service_healthy }
+    logging: *logging
+
+  api:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      TRUST_PROXY: "loopback, uniquelocal"
+      CORS_ORIGIN: https://${DOMAIN}
+      TORRENT_DATA_PATH: /data/torrents
+      TORRENT_PORT: "6881"
+    ports:
+      # BitTorrent: open in the firewall for more peers (incoming connections).
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
+      # DHT (finding peers without trackers)
+      - "6882:6882/udp"
+    volumes:
+      - torrents:/data/torrents
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    logging: *logging
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "300", "10", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redisdata:/data
+    logging: *logging
+
+  # Daily database dumps, kept 7 days / 4 weeks / 6 months, in ./backups
+  backup:
+    image: prodrigestivill/postgres-backup-local:16
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: "7"
+      BACKUP_KEEP_WEEKS: "4"
+      BACKUP_KEEP_MONTHS: "6"
+    volumes:
+      - ./backups:/backups
+    logging: *logging
+
+  # Optional uptime monitoring + alerts (Telegram, email…):
+  #   docker compose -f docker-compose.prod.yml --profile monitoring up -d
+  # Only reachable from the server itself; open it through an SSH tunnel:
+  #   ssh -L 3001:127.0.0.1:3001 you@server   →   http://localhost:3001
+  # Add monitors for https://$DOMAIN/api/health and https://$DOMAIN/fa
+  uptime:
+    image: louislam/uptime-kuma:1
+    profiles: [monitoring]
+    restart: unless-stopped
+    ports: ["127.0.0.1:3001:3001"]
+    volumes:
+      - uptime:/app/data
+    logging: *logging
+
+volumes:
+  uptime:
+  caddy_data:
+  caddy_config:
+  pgdata:
+  redisdata:
+  torrents:
