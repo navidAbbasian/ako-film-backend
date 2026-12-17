@@ -31,6 +31,7 @@ import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
 import { attachment } from '../common/download';
+import { holdDownloadSlot } from '../common/download-limit';
 import { requireSecret } from '../common/secrets';
 
 const MIME: Record<string, string> = {
@@ -80,6 +81,7 @@ export class PlayController {
   private readonly statsToken: string;
   /** Who gets HLS: 'apple' (iOS/Safari only), 'all', or 'off'. */
   private readonly hlsMode: string;
+  private readonly downloadsPerIp: number;
 
   constructor(
     private readonly torrents: TorrentService,
@@ -95,7 +97,8 @@ export class PlayController {
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
     this.resolvePerMinute = Number(config.get('PLAY_RESOLVE_PER_MINUTE') ?? 20);
     this.statsToken = config.get<string>('STATS_TOKEN') ?? '';
-    this.hlsMode = config.get<string>('HLS_MODE') || 'apple';
+    this.hlsMode = config.get<string>('HLS_MODE') || 'all';
+    this.downloadsPerIp = Number(config.get('DOWNLOADS_PER_IP') ?? 3);
   }
 
   /**
@@ -207,12 +210,17 @@ export class PlayController {
           'Could not read the video yet (too few peers?). Try again or pick another source.',
         );
       });
-    return { ...info, ffmpeg: true, hls: this.hlsMode };
+    return {
+      ...info,
+      ffmpeg: true,
+      hls: this.hlsMode,
+      hlsEfficient: HlsService.efficient(info, file.name),
+    };
   }
 
   /** The file bytes with Range support → native seeking for direct mode. */
   @Get(':infoHash/:fileIdx/raw')
-  raw(
+  async raw(
     @Param('infoHash') infoHash: string,
     @Param('fileIdx', ParseIntPipe) fileIdx: number,
     @Query('t') t: string | undefined,
@@ -223,7 +231,18 @@ export class PlayController {
     const torrent = this.authorize(infoHash, t);
     const file = this.file(torrent, fileIdx);
     // ?dl=1 → save as a file (download managers can resume with Range).
-    if (dl === '1') res.setHeader('Content-Disposition', attachment(file.name));
+    if (dl === '1') {
+      // only whole-file downloads count (Range requests from players don't)
+      if (!req.headers.range || /^bytes=0-$/.test(req.headers.range)) {
+        await holdDownloadSlot(
+          this.redis,
+          clientIp(req),
+          this.downloadsPerIp,
+          res,
+        );
+      }
+      res.setHeader('Content-Disposition', attachment(file.name));
+    }
     this.torrents.touch(infoHash);
 
     const size = file.length;

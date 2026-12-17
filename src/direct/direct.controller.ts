@@ -31,6 +31,7 @@ import { REDIS_CLIENT } from '../redis/redis.module';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { clientIp, rateLimit } from '../common/rate-limit';
 import { attachment } from '../common/download';
+import { holdDownloadSlot } from '../common/download-limit';
 import { requireSecret } from '../common/secrets';
 
 class DirectResolveDto {
@@ -72,7 +73,7 @@ export class DirectController {
       requireSecret(config, 'PLAY_TOKEN_SECRET', 'JWT_SECRET'),
     );
     this.requireLogin = config.get<string>('PLAY_REQUIRES_LOGIN') === 'true';
-    this.hlsMode = config.get<string>('HLS_MODE') || 'apple';
+    this.hlsMode = config.get<string>('HLS_MODE') || 'all';
   }
 
   /** GET /api/direct?type=movie|tv&title=…&year=…&season=…&episode=… */
@@ -134,7 +135,12 @@ export class DirectController {
           'Could not read this file. Try another source.',
         );
       });
-    return { ...info, ffmpeg: true, hls: this.hlsMode };
+    return {
+      ...info,
+      ffmpeg: true,
+      hls: this.hlsMode,
+      hlsEfficient: HlsService.efficient(info, src.fileName),
+    };
   }
 
   /** Range-forwarding proxy (HTTPS for HTTP-only hosts, native seeking). */
@@ -147,8 +153,17 @@ export class DirectController {
     @Res() res: Response,
   ) {
     const src = await this.authorize(id, t);
-    if (dl === '1')
+    if (dl === '1') {
+      if (!req.headers.range || /^bytes=0-$/.test(req.headers.range)) {
+        await holdDownloadSlot(
+          this.redis,
+          clientIp(req),
+          Number(process.env.DOWNLOADS_PER_IP ?? 3),
+          res,
+        );
+      }
       res.setHeader('Content-Disposition', attachment(src.fileName));
+    }
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {

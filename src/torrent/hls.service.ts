@@ -116,6 +116,22 @@ export class HlsService implements OnModuleDestroy {
   }
 
   /**
+   * Is HLS as cheap as the progressive stream for this file? True when
+   * both must re-encode anyway, or when HLS can copy the video too (H.264
+   * in MKV → cut at the index keyframes). An MP4 that only needs its audio
+   * converted is cheaper progressively (video copied), so not efficient.
+   */
+  static efficient(info: ProbeResult, fileName: string): boolean {
+    if (info.mode === 'transcode') return true;
+    if (info.mode === 'direct') return false;
+    return (
+      info.video?.codec === 'h264' &&
+      !info.video.tenBit &&
+      /\.mkv$/i.test(fileName)
+    );
+  }
+
+  /**
    * Segment layout for a file. Copied video needs the real keyframes
    * (MKV index); without them — or for codecs HLS can't carry as-is —
    * we re-encode on a fixed grid.

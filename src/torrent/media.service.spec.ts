@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { MediaService } from './media.service';
+import { HlsService } from './hls.service';
 import { PlayTokens } from './play-token';
 import { TorrentService } from './torrent.service';
 import { StreamsService } from '../streams/streams.service';
@@ -96,5 +97,26 @@ describe('MediaService.parseFirstPts', () => {
   });
   it('returns null on garbage', () => {
     expect(MediaService.parseFirstPts('nothing')).toBeNull();
+  });
+});
+
+describe('HlsService.efficient', () => {
+  const v = { codec: 'h264', width: 1920, height: 1080, tenBit: false };
+  const base = { duration: 100, video: v, audio: [] };
+  it('uses HLS when both would re-encode, or when HLS can copy (H.264 MKV)', () => {
+    expect(HlsService.efficient({ ...base, mode: 'transcode' }, 'a.mkv')).toBe(
+      true,
+    );
+    expect(HlsService.efficient({ ...base, mode: 'remux' }, 'a.mkv')).toBe(
+      true,
+    );
+  });
+  it('keeps progressive for an MP4 that only needs its audio converted', () => {
+    expect(HlsService.efficient({ ...base, mode: 'remux' }, 'a.mp4')).toBe(
+      false,
+    );
+    expect(HlsService.efficient({ ...base, mode: 'direct' }, 'a.mp4')).toBe(
+      false,
+    );
   });
 });
