@@ -1,3 +1,11 @@
+{
+	servers {
+		# Edge cache servers in front of us: trust their X-Forwarded-For so the
+		# real viewer IP reaches the API (rate limits, download caps).
+		trusted_proxies static {$EDGE_IPS:127.0.0.1/32}
+	}
+}
+
 {$DOMAIN} {
 	# Compress text only — video must pass through untouched.
 	encode {

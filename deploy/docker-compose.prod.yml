@@ -22,6 +22,7 @@ services:
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       DOMAIN: ${DOMAIN}
+      EDGE_IPS: ${EDGE_IPS:-127.0.0.1/32}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -50,8 +51,9 @@ services:
       DB_PORT: "5432"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      TRUST_PROXY: "loopback, uniquelocal"
-      CORS_ORIGIN: https://${DOMAIN}
+      # Caddy (docker network) + edge servers may set X-Forwarded-For
+      TRUST_PROXY: "loopback, uniquelocal${EDGE_IPS:+, }${EDGE_IPS:-}"
+      CORS_ORIGIN: https://${PUBLIC_DOMAIN:-${DOMAIN}}
       TORRENT_DATA_PATH: /data/torrents
       TORRENT_PORT: "6881"
     ports:

@@ -1,0 +1,118 @@
+# ---- caches (on the big disk) ----
+# HLS segments: identical for every viewer → cached by path, token ignored.
+proxy_cache_path /cache/hls    levels=1:2 keys_zone=hls:256m    max_size=${CACHE_MAX_SIZE} inactive=14d use_temp_path=off;
+# File bytes (direct MP4 playback/downloads) in 8 MB slices.
+proxy_cache_path /cache/files  levels=1:2 keys_zone=files:128m  max_size=${CACHE_MAX_SIZE} inactive=7d  use_temp_path=off;
+# Site assets (JS/CSS/fonts/images).
+proxy_cache_path /cache/static levels=1:2 keys_zone=static:32m  max_size=10g inactive=30d use_temp_path=off;
+# Permission checks, a few minutes per token+file.
+proxy_cache_path /cache/auth   levels=1:2 keys_zone=auth:16m    max_size=200m inactive=10m;
+
+upstream origin {
+    server ${ORIGIN_HOST}:${ORIGIN_PORT};
+    keepalive 64;
+}
+
+# client IP from caddy (same docker network)
+set_real_ip_from 172.16.0.0/12;
+set_real_ip_from 10.0.0.0/8;
+real_ip_header X-Forwarded-For;
+
+server {
+    listen 80;
+    server_name _;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host ${ORIGIN_HOST};
+    proxy_ssl_server_name on;
+    proxy_ssl_name ${ORIGIN_HOST};
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_read_timeout 300s;
+    add_header X-Edge-Cache $upstream_cache_status always;
+    client_max_body_size 16m;
+
+    # ---- permission check for cached media (internal) ----
+    # auth_request lets ANY 2xx through, so this request must really reach
+    # the API (correct Host!) — a misrouted request answered with a generic
+    # 200 would open the cache to everyone. Run ./check.sh after deploying.
+    location = /_auth {
+        internal;
+        proxy_pass https://origin/api/edge/auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        # (any proxy_set_header here drops the server-level ones → repeat them)
+        proxy_set_header Host ${ORIGIN_HOST};
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Original-URI $request_uri;
+        proxy_cache auth;
+        proxy_cache_key "$request_uri";
+        proxy_cache_valid 204 403 5m;
+    }
+
+    # ---- HLS segments: cache for everyone, check the viewer's token ----
+    location ~ "^/api/(play/[0-9a-f]{40}/[0-9]+|direct/[0-9a-f]{16})/hls/[0-9]+/[0-9]+\.ts$" {
+        auth_request /_auth;
+        proxy_pass https://origin;
+        proxy_cache hls;
+        proxy_cache_key "$uri";
+        proxy_cache_valid 200 14d;
+        proxy_cache_lock on;              # 100 viewers asking at once → 1 origin request
+        proxy_cache_lock_timeout 120s;
+        proxy_cache_lock_age 120s;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "private, max-age=86400" always;
+        add_header X-Edge-Cache $upstream_cache_status always;
+    }
+
+    # ---- raw file bytes (direct MP4 play): 8 MB slices ----
+    location ~ "^/api/(play/[0-9a-f]{40}/[0-9]+|direct/[0-9a-f]{16})/raw$" {
+        auth_request /_auth;
+        slice 8m;
+        # (any proxy_set_header here drops the server-level ones → repeat them)
+        proxy_set_header Host ${ORIGIN_HOST};
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Range $slice_range;
+        proxy_pass https://origin;
+        proxy_cache files;
+        proxy_cache_key "$uri$slice_range";
+        proxy_cache_valid 200 206 7d;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 120s;
+        # whole-file downloads (?dl=1): pass through — they carry a
+        # per-download header and count against the download limit
+        proxy_cache_bypass $arg_dl;
+        proxy_no_cache $arg_dl;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        add_header X-Edge-Cache $upstream_cache_status always;
+    }
+
+    # ---- site assets: immutable, cache long ----
+    location /_next/static/ {
+        proxy_pass https://origin;
+        proxy_cache static;
+        proxy_cache_key "$uri";
+        proxy_cache_valid 200 30d;
+        add_header X-Edge-Cache $upstream_cache_status always;
+    }
+    location /_next/image {
+        proxy_pass https://origin;
+        proxy_cache static;
+        proxy_cache_key "$uri$is_args$args";
+        proxy_cache_valid 200 7d;
+        add_header X-Edge-Cache $upstream_cache_status always;
+    }
+
+    # ---- everything else (pages, API, live streams): pass through ----
+    location / {
+        proxy_pass https://origin;
+        proxy_buffering off;          # live video and API answers flow immediately
+        proxy_request_buffering off;
+    }
+}

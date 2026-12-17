@@ -1,0 +1,55 @@
+# Edge server (inside Iran) for Ako Film.
+#
+#   viewer ──HTTPS──▶ caddy (TLS) ──▶ nginx (cache) ──HTTPS──▶ main server abroad
+#
+# nginx caches HLS segments, file bytes and static assets, so a popular film
+# crosses the international link once and is then served at domestic speed.
+# tinyproxy lets the main server reach Iran-only hosts (CCloud) through here.
+#
+#   cp .env.example .env && nano .env
+#   docker compose up -d
+#
+name: ako-edge
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [nginx]
+    logging: *logging
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment:
+      ORIGIN_HOST: ${ORIGIN_HOST}
+      ORIGIN_PORT: ${ORIGIN_PORT:-443}
+      CACHE_MAX_SIZE: ${CACHE_MAX_SIZE:-1500g}
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${CACHE_DIR:-./cache}:/cache
+    logging: *logging
+
+  # Forward proxy for the main server only (CCloud hosts answer Iranian IPs).
+  tinyproxy:
+    image: vimagick/tinyproxy
+    restart: unless-stopped
+    ports: ["${PROXY_PORT:-8888}:8888"]
+    volumes:
+      - ./tinyproxy.conf:/etc/tinyproxy/tinyproxy.conf:ro
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

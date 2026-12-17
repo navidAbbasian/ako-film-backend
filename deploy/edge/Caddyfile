@@ -1,0 +1,14 @@
+# TLS for the public domain; everything goes to the nginx cache.
+{$PUBLIC_DOMAIN} {
+	reverse_proxy nginx:80 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}

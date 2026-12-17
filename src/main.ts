@@ -25,7 +25,10 @@ async function bootstrap() {
   app.useBodyParser('json', { limit: '12mb' });
   // Which proxies may set X-Forwarded-For (rate limits use the client IP).
   // Docker/compose: "loopback, uniquelocal" so the reverse proxy container counts.
-  app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+  app.set(
+    'trust proxy',
+    (process.env.TRUST_PROXY || 'loopback').split(/[\s,]+/).filter(Boolean),
+  );
   const config = app.get(ConfigService);
 
   // Security headers. This is a JSON/video API (no HTML), so no CSP; media
