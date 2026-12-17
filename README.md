@@ -5,6 +5,8 @@ media archive**: metadata is fetched live from TMDB and (from Phase 3) playback 
 served on-demand from torrents via a self-hosted torrent engine.
 
 > Frontend lives in a separate repo: **ako-film-frontend**.
+>
+> Remaining work, server sizing and decisions: **[ROADMAP.md](ROADMAP.md)**.
 
 ## Stack
 
