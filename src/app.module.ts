@@ -13,10 +13,17 @@ import { TorrentModule } from './torrent/torrent.module';
 import { SubtitlesModule } from './subtitles/subtitles.module';
 import { LibraryModule } from './library/library.module';
 import { DirectModule } from './direct/direct.module';
+import { LoggerModule } from 'nestjs-pino';
+import { MonitoringModule } from './monitoring/monitoring.module';
+import { ClientErrorsModule } from './monitoring/client-errors.module';
+import { loggerParams } from './monitoring/logging';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    LoggerModule.forRoot(loggerParams()),
+    MonitoringModule,
+    ClientErrorsModule,
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
