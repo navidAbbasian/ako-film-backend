@@ -1,0 +1,332 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: ako-api
+    folder: "Ako Film — API"
+    interval: 30s
+    rules:
+      - uid: ako-api-down
+        title: "API پاسخ نمی‌دهد"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "max(up{job=\"api\"}) < 1"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "API پاسخ نمی‌دهد"
+          description: "بیش از یک دقیقه است که /api/metrics روی سرور جواب نمی‌دهد؛ سرویس api متوقف یا خراب شده."
+      - uid: ako-error-rate
+        title: "نرخ خطای 5xx در API بیش از ۵٪"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "sum(rate(ako_http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(ako_http_requests_total[5m])), 0.001) > 0.05"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "نرخ خطای ۵۰۰ در API بیش از ۵٪"
+          description: "بیش از ۵ درصد درخواست‌های ۵ دقیقه اخیر با خطای سرور (5xx) پاسخ داده شده‌اند."
+      - uid: ako-client-errors
+        title: "افزایش خطاهای مرورگر کاربران"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "sum(increase(ako_client_errors_total[10m])) > 10"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "افزایش خطاهای مرورگر کاربران"
+          description: "در ۱۰ دقیقه اخیر بیش از ۱۰ خطای سمت مرورگر گزارش شده است؛ صفحه «خطاها و لاگ‌ها» را ببینید."
+      - uid: ako-slow-requests
+        title: "پاسخ‌دهی کند API (صدک ۹۵ بیش از ۱۰ ثانیه)"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "histogram_quantile(0.95, sum(rate(ako_http_request_duration_seconds_bucket[5m])) by (le)) > 10"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "پاسخ‌دهی کند API (صدک ۹۵ بیش از ۱۰ ثانیه)"
+          description: "۹۵ درصد درخواست‌ها در ۵ دقیقه اخیر بیش از ۱۰ ثانیه طول کشیده‌اند."
+      - uid: ako-ffmpeg-full
+        title: "همه ظرفیت تبدیل ویدیو پر است"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "ako_ffmpeg_jobs{kind=\"transcode\"} >= ako_ffmpeg_jobs_max{kind=\"transcode\"}"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "همه ظرفیت تبدیل ویدیو پر است"
+          description: "سقف تبدیل همزمان (FFMPEG_MAX_TRANSCODES) بیش از ۳ دقیقه پر بوده؛ کاربران جدید منتظر می‌مانند."
+      - uid: ako-torrents-full
+        title: "سقف تورنت‌های فعال پر است"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "ako_torrents_active >= ako_torrents_max"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "سقف تورنت‌های فعال پر است"
+          description: "تعداد تورنت‌های فعال به سقف TORRENT_MAX_ACTIVE رسیده؛ تورنت‌های قدیمی‌تر حذف می‌شوند."
+  - orgId: 1
+    name: ako-server
+    folder: "Ako Film — سرور"
+    interval: 30s
+    rules:
+      - uid: ako-disk-low
+        title: "فضای دیسک سرور کمتر از ۱۰٪"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "(node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs\",mountpoint=\"/\"} or node_filesystem_avail_bytes{mountpoint=\"/\"}) / (node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs\",mountpoint=\"/\"} or node_filesystem_size_bytes{mountpoint=\"/\"}) < 0.10"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "فضای دیسک سرور کمتر از ۱۰٪"
+          description: "دیسک در حال پر شدن است؛ کش و تورنت‌ها را بررسی کنید."
+      - uid: ako-disk-critical
+        title: "فضای دیسک سرور کمتر از ۳٪ — بحرانی"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "(node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs\",mountpoint=\"/\"} or node_filesystem_avail_bytes{mountpoint=\"/\"}) / (node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs\",mountpoint=\"/\"} or node_filesystem_size_bytes{mountpoint=\"/\"}) < 0.03"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical }
+        annotations:
+          summary: "فضای دیسک سرور کمتر از ۳٪ — بحرانی"
+          description: "دیسک تقریباً پر است."
+      - uid: ako-memory-high
+        title: "حافظه آزاد سرور کمتر از ۸٪"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "حافظه آزاد سرور کمتر از ۸٪"
+          description: "حافظه آزاد سرور بیش از ۵ دقیقه کمتر از ۸ درصد بوده است."
+      - uid: ako-cpu-high
+        title: "مصرف CPU سرور بیش از ۹۰٪"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100) > 90"
+              instant: true
+              range: false
+              datasource: { type: prometheus, uid: prometheus }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last }
+                  type: query
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning }
+        annotations:
+          summary: "مصرف CPU سرور بیش از ۹۰٪"
+          description: "CPU بیش از ۱۰ دقیقه بالای ۹۰ درصد بوده است."

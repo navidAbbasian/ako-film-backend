@@ -1,0 +1,119 @@
+# Monitoring stack for Ako Film: Grafana (dashboards + alerts), Prometheus
+# (metrics), Loki (logs), node-exporter + cAdvisor (server & containers).
+#
+#   cd deploy
+#   docker compose -f docker-compose.monitoring.yml up -d
+#
+# Everything listens on 127.0.0.1 only; open Grafana through an SSH tunnel:
+#   ssh -L 3002:127.0.0.1:3002 you@server    →   http://localhost:3002
+# Login: admin / $GRAFANA_PASSWORD (in deploy/.env)
+name: ako-film-monitoring
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "3" }
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.7.0
+    restart: unless-stopped
+    environment:
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    logging: *logging
+
+  loki:
+    image: grafana/loki:3.6.0
+    restart: unless-stopped
+    user: "0:0" # the image's default uid can't create folders on a fresh volume
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    ports: ["127.0.0.1:3100:3100"]
+    logging: *logging
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # container log files on the host (Docker's data-root/containers)
+      - ${DOCKER_LOGS_DIR:-/var/lib/docker/containers}:/var/lib/docker/containers:ro
+      - alloydata:/var/lib/alloy/data
+    depends_on: [loki]
+    logging: *logging
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-change-me-please}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DEFAULT_TIMEZONE: Asia/Tehran
+      # served under /grafana so it can sit behind the site's proxy / reverse proxy
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3002/grafana/}
+      # Telegram bot for alerts (contact point, see monitoring/grafana/provisioning/alerting)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports: ["${GRAFANA_BIND:-127.0.0.1}:3002:3000"]
+    networks: [default, site]
+    depends_on: [prometheus, loki]
+    logging: *logging
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.rootfs=/host
+    volumes:
+      - /:/host:ro
+    ports: ["127.0.0.1:9100:9100"]
+    logging: *logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - ${DOCKER_DATA_DIR:-/var/lib/docker}:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports: ["127.0.0.1:8080:8080"]
+    logging: *logging
+
+networks:
+  default:
+    name: ako-monitoring
+  site:
+    external: true
+    name: ako-film-prod_default
+
+volumes:
+  promdata:
+  lokidata:
+  alloydata:
+  grafanadata:

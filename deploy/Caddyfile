@@ -31,6 +31,12 @@
 		}
 	}
 
+	# Monitoring UI (Grafana), when the monitoring stack is running.
+	# It is admin-only; the login page is protected by GRAFANA_PASSWORD.
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
 	# Everything else: the Next.js site
 	handle {
 		reverse_proxy web:3000

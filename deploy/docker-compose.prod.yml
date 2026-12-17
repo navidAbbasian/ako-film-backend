@@ -18,6 +18,9 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    labels:
+      ako.logs: "true"
+      ako.service: caddy
     depends_on: [web, api]
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
@@ -30,12 +33,18 @@ services:
     logging: *logging
 
   web:
+    environment:
+      BACKEND_URL: http://api:4000
+      # /grafana on the site is handled by Caddy in production; this is the
+      # fallback used when there is no Caddy in front (dev-like setups)
+      GRAFANA_URL: http://grafana:3000
+    labels:
+      ako.logs: "true"
+      ako.service: web
     build:
       context: ../../ako-film-frontend
       args: { BACKEND_URL: "http://api:4000" }
     restart: unless-stopped
-    environment:
-      BACKEND_URL: http://api:4000
     depends_on:
       api: { condition: service_healthy }
     logging: *logging
@@ -56,7 +65,12 @@ services:
       CORS_ORIGIN: https://${PUBLIC_DOMAIN:-${DOMAIN}}
       TORRENT_DATA_PATH: /data/torrents
       TORRENT_PORT: "6881"
+    labels:
+      ako.logs: "true"
+      ako.service: api
     ports:
+      # Loopback only: Prometheus on this host scrapes /api/metrics here.
+      - "127.0.0.1:4000:4000"
       # BitTorrent: open in the firewall for more peers (incoming connections).
       - "6881:6881/tcp"
       - "6881:6881/udp"
