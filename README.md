@@ -403,3 +403,26 @@ cd ../ako-film-frontend && pnpm install && pnpm dev   # http://localhost:3000
 | GET | `/direct?type=&title=&year=&season=&episode=` | منبع‌های CCloud |
 | POST | `/direct/resolve`، GET `/direct/:id/{probe,raw,live,seek,hls/...}` | پخش CCloud (مثل torrent) |
 | GET | `/edge/auth` | بررسی توکن برای کش لبه (`X-Original-URI`) |
+
+---
+
+## ۱۷. نکات مهم برای کسی که روی این پروژه کد می‌زند (توسعه‌دهنده یا ایجنت هوش مصنوعی)
+
+**فرانت‌اند — Next.js 16:**
+- این نسخه Next.js با آنچه از قبل در ذهن مدل‌های هوش مصنوعی است **فرق دارد** (متدها، قراردادها و ساختار فایل‌ها ممکن است تغییر کرده باشند). قبل از کدنویسی در فرانت‌اند، مستندات داخلی خود همین نسخه را در `ako-film-frontend/node_modules/next/dist/docs/` بخوانید (فایل `llms.txt` فهرست آن‌هاست) و هشدارهای منسوخ‌شدن را جدی بگیرید.
+- middleware در این نسخه **Proxy** است: فایل `src/proxy.ts` (برای ریدایرکت زبان). مسیر `/api` را از آن مستثنی شده است.
+- پارامترهای مسیرها (`params`) **async** هستند: `await params` و تایپ‌های `PageProps<…>` / `LayoutProps<…>`.
+- در `next.config.ts` تنظیم `agentRules: false` و `experimental.agentUpgrade: false` باعث می‌شود Next فایل `AGENTS.md` نسازد.
+- `output: "standalone"` برای ایمیج Docker؛ `/api/*` در حالت توسعه با rewrite به بک‌اند می‌رود و در production با Caddy.
+
+**بک‌اند — NestJS:**
+- مسیرها زیر `/api` هستند (`app.setGlobalPrefix('api')`).
+- `ValidationPipe` با `whitelist` فعال است؛ DTOها با `class-validator`.
+- migrationها در `src/database/migrations` — با `synchronize: false` و `migrationsRun` هنگام بالا آمدن. تغییر جدول یعنی migration جدید (`pnpm migration:generate …`).
+- در production سرور بدون `JWT_SECRET` یا `PLAY_TOKEN_SECRET` قوی (دست‌کم ۳۲ نویسه) **بالا نمی‌آید** (`src/common/secrets.ts`).
+- در حالت watch گاهی تغییر فایل باعث restart نمی‌شود؛ برای اطمینان پروسه را دستی restart کنید.
+- توکن ویدیو (`?t=`) امضاشده است؛ در مسیرهای کش لبه توکن در کلید کش نیست و `/api/edge/auth` اجازه را بررسی می‌کند (در nginx: `auth_request`).
+
+**محیط توسعه:**
+- در این محیط کاری متغیر `PORT` از قبل تنظیم شده (۲۳۰۰۲)؛ بک‌اند را با `PORT=4000 pnpm start:dev` اجرا کنید.
+- پردازش‌های پس‌زمینه (dev serverها) با ری‌استارت محیط متوقف می‌شوند؛ Postgres و Redis در Docker می‌مانند.
