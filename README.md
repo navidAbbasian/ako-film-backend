@@ -1,98 +1,405 @@
-# Ako Film — Backend 🎬
+# 🎬 آکو فیلم (Ako Film) — مستند پروژه
 
-NestJS API for **Ako Film**, a movie & series streaming site that works **without a
-media archive**: metadata is fetched live from TMDB and (from Phase 3) playback is
-served on-demand from torrents via a self-hosted torrent engine.
+تنها سند پروژه: معرفی برنامه، معماری، استقرار، تخمین سرور و کارهای باقی‌مانده.
+آخرین به‌روزرسانی: ۱۷ دسامبر ۲۰۲۶
 
-> Frontend lives in a separate repo: **ako-film-frontend**.
->
-> Remaining work, server sizing and decisions: **[ROADMAP.md](ROADMAP.md)**.
+- ریپوی بک‌اند (همین): `ako-film-backend`
+- ریپوی فرانت‌اند: `ako-film-frontend`
 
-## Stack
+---
 
-- **NestJS 11** + TypeScript
-- **PostgreSQL** (TypeORM) — users & accounts
-- **Redis** (ioredis) — metadata cache
-- **JWT** auth (passport-jwt, bcrypt)
-- **TMDB** as the live metadata source
+## ۱. برنامه چیست؟
 
-## API (Phase 1)
+سایت پخش آنلاین فیلم و سریال که **هیچ آرشیو فیلمی ندارد**:
 
-| Method | Route                         | Description                         |
-|--------|-------------------------------|-------------------------------------|
-| GET    | `/api/health`                 | Health check                        |
-| POST   | `/api/auth/register`          | Create account → `{ user, accessToken }` |
-| POST   | `/api/auth/login`             | Log in → `{ user, accessToken }`    |
-| GET    | `/api/auth/me`                | Current user (Bearer token)         |
-| GET    | `/api/media/trending`         | Trending movies & series            |
-| GET    | `/api/media/search?q=`        | Multi search                        |
-| GET    | `/api/media/:type/:id`        | `movie`/`tv` detail (+cast, trailer, imdbId) |
+- اطلاعات فیلم‌ها را همان لحظه از **TMDB** می‌گیرد
+- منبع‌های تورنت را از **Torrentio** پیدا می‌کند
+- خودش تورنت را روی سرور باز می‌کند و ویدیو را به‌صورت جریان (stream) به مرورگر می‌دهد
 
-All media routes accept `?lang=en|fa`.
+**مزیت رقابتی:** کاربر هیچ برنامه‌ای نصب نمی‌کند و به VPN لازم ندارد؛ همه‌چیز در مرورگر است.
+موتور تورنت، تبدیل فرمت و تبدیل زیرنویس همه روی سرور ما انجام می‌شوند و کاربر فقط یک سایت را باز می‌کند.
+(مقایسه: CineMoy برنامه‌ای است که کاربر باید روی دستگاه خودش نصب کند و تورنت از اینترنت خودش دانلود شود.)
 
-## API (Phase 2–5)
+**امکانات:**
 
-| Method | Route | Description |
-|---|---|---|
-| GET | `/api/media/...` | trending (`window=day\|week`), popular, top-rated, now-playing, upcoming, on-the-air, discover, genres, recommendations, `tv/:id/season/:n` |
-| GET | `/api/streams/movie/:imdbId`, `/api/streams/series/:imdbId/:s/:e` | Torrentio sources + `browserFriendly`, `videoCodec`, `releaseGroup` |
-| POST | `/api/play/resolve` | `{magnet, fileIdx?, season?, episode?}` → file + signed `token` (rate-limited; `PLAY_REQUIRES_LOGIN`) |
-| GET | `/api/play/:hash/:idx/probe?t=` | ffprobe → `mode: direct\|remux\|transcode`, duration, audio tracks |
-| GET | `/api/play/:hash/:idx/raw?t=` | file bytes with Range (direct mode) |
-| GET | `/api/play/:hash/:idx/live?t=&start=&audio=` | ffmpeg fragmented MP4 from `start` s (remux, or H.264 re-encode for HEVC/10-bit) |
-| GET | `/api/play/:hash/:idx/hls/index.m3u8?t=&audio=` | HLS (VOD) playlist; segments `hls/:audio/:n.ts` made on demand (copy at MKV keyframes, or re-encode on a 2/2/4 s grid). Used for iPhone/Safari (`HLS_MODE`) |
-| GET | `/api/play/:hash/status?t=` | peers / speed / progress |
-| GET | `/api/play/stats?key=` | engine + ffmpeg load (`STATS_TOKEN`, or localhost) |
-| GET | `/api/subtitles?type=&imdbId=&season=&episode=&langs=fa,en&release=` | OpenSubtitles + SubDL, ranked by release match |
-| GET | `/api/subtitles/:id/cues`, `/api/subtitles/:id/vtt?offset=` | decoded (Windows-1256 → UTF-8, ي/ك → ی/ک) |
-| POST | `/api/subtitles/parse` | `{data: base64}` — user-uploaded .srt/.ass/.vtt/.zip |
-| GET/PUT/DELETE | `/api/me/progress[/:type/:id]` | continue watching (JWT) |
-| GET/PUT/DELETE | `/api/me/watchlist[/:type/:id]` | watchlist (JWT) |
-| GET | `/api/direct?type=&title=&year=&season=&episode=` | CCloud dubbed/subbed files (`CCLOUD_ENABLED`) |
+- صفحه اول با اسلایدر، ردیف‌های «۱۰ برتر» و «قسمت‌های جدید»، لیست‌ها (۲۵۰ برتر، کشورها و ژانرها)، جستجوی زنده
+- صفحه فیلم / سریال، کارت قسمت‌ها با خلاصه، **پنل کناری قسمت** برای انتخاب قسمت، تعویض منبع و دانلود
+- پلیر کامل: پخش هر فرمتی (حتی x265)، جلو و عقب رفتن، زیرنویس فارسی، انتخاب ترک صدا، سرعت پخش، قسمت بعد، تمام‌صفحه، تصویر در تصویر، کیبورد و ریموت تلویزیون
+- زیرنویس فارسی خودکار از OpenSubtitles و SubDL، درست کردن انکودینگ، تنظیم زمان / اندازه / رنگ، بارگذاری فایل زیرنویس
+- دانلود فایل اصلی (با ادامه دانلود) و دانلود زیرنویس SRT
+- حساب کاربری با کپچا، پروفایل (نام، آواتار، رمز)، لیست تماشا، پسندیده‌ها، ادامه تماشا، تاریخچه
+- CCloud: فایل‌های دوبله فارسی و زیرنویس‌چسبیده (آماده؛ نیاز به سرور داخل ایران)
+- تم تیره، فارسی و راست‌به‌چپ (پیش‌فرض) و انگلیسی؛ نام و پوستر اورجینال
 
-### How playback works (browser only, nothing to install)
+---
 
-1. `resolve` adds the torrent on **our** server (nothing is downloaded until read).
-2. `probe` runs ffprobe over our own loopback `raw` URL and picks a mode:
-   - **direct** — H.264/VP9/AV1 + AAC/Opus in MP4/WebM: the browser reads `raw` and seeks natively.
-   - **remux** — browser-safe video in MKV, or AC3/DTS audio: `live` copies video, converts audio (cheap).
-   - **transcode** — HEVC/x265 or 10-bit: `live` re-encodes to H.264 (CPU heavy, capped by `FFMPEG_MAX_TRANSCODES`).
-3. In remux/transcode mode the player seeks by requesting `live?start=<seconds>`; ffmpeg seeks with Range requests, so only the needed pieces download.
-4. Pieces ahead of the reader are marked critical (read-ahead scales with speed). Below `TORRENT_MIN_FREE_GB` only a sliding window is kept.
+## ۲. معماری کلی
 
-### Running it for many users
+```
+            کاربران (مرورگر — بدون نصب، بدون VPN)
+                 │  HTTPS
+                 ▼
+     ┌───────────────────────────────────────────────────────────┐
+     │  سرور اصلی (خارج از ایران، فعلاً یک سرور)                 │
+     │                                                           │
+     │  Caddy ──▶ Next.js (سایت)          ──▶  /api/* ──▶ NestJS │
+     │                                                    │      │
+     │   ┌────────────┬────────────┬──────────────┐      │      │
+     │   │ TMDB       │ Torrentio  │ OpenSubtitles │      │      │
+     │   │ (اطلاعات)  │ (منبع‌ها)  │ + SubDL       │◀─────┘      │
+     │   └────────────┴────────────┴──────────────┘             │
+     │         NestJS: Redis (کش) + Postgres (کاربران)           │
+     │         NestJS: WebTorrent (موتور تورنت)                  │
+     │         NestJS: ffmpeg/ffprobe (تشخیص، تبدیل، HLS)        │
+     └───────────────────────────────────────────────────────────┘
 
-- CPU: one 1080p re-encode ≈ 2–4 cores. The UI recommends sources that don't need conversion (`browserFriendly`).
-- Bandwidth: every viewer's video goes through this server. For users in Iran, put a cache/relay (e.g. nginx `proxy_cache` on `/api/play/*/raw`, or a CDN) close to them.
-- Open `TORRENT_PORT` (TCP+UDP) in the firewall for more peers.
-- Media URLs are signed (`?t=`, 12 h) so the engine can't be used as an open proxy; `resolve` is rate-limited per user/IP.
-
-## Production
-
-See [deploy/README.md](deploy/README.md) — one command with Docker Compose (HTTPS, migrations, daily DB backups).
-
-## Dev quick start
-
-```bash
-# 1. infra (Postgres + Redis)
-docker compose up -d
-
-# 2. config — add your free TMDB key
-cp .env.example .env        # then set TMDB_API_KEY
-
-# 3. run
-pnpm install
-pnpm start:dev              # http://localhost:4000/api
+  (آماده برای آینده) سرور لبه ایران: کاربر ──▶ کش nginx (تکه‌های HLS و فایل) ──▶ سرور اصلی
 ```
 
-> Postgres is published on host port **5433** (to avoid clashing with a native
-> Postgres on 5432). See `docker-compose.yml`.
+**جریان یک درخواست پخش:**
 
-## Roadmap
+1. کاربر یک قسمت را در پنل کناری باز می‌کند ← مرورگر `/api/streams/...` را صدا می‌زند ← Torrentio منبع‌ها را می‌دهد
+2. کاربر «پخش» را می‌زند ← `POST /api/play/resolve` تورنت را روی سرور اضافه می‌کند (چیزی دانلود نمی‌شود تا خوانده شود)
+3. `probe` با ffprobe فرمت فایل را بررسی می‌کند و روش پخش را انتخاب می‌کند (پخش مستقیم / تبدیل سبک / تبدیل کامل / HLS)
+4. مرورگر ویدیو را از سرور می‌گیرد؛ جلو و عقب که برود ffmpeg از نقطه جدید کار را ادامه می‌دهد
+5. پیشرفت تماشا، زیرنویس و بقیه امکانات در کنار آن کار می‌کنند
 
-- **Phase 1** — metadata (TMDB) + user accounts ✅
-- **Phase 2** — stream discovery via Torrentio API ✅
-- **Phase 3** — self-hosted torrent engine (HTTP range streaming + ffmpeg conversion) ✅
-- **HLS** — on-demand HLS for iPhone/Safari (`HLS_MODE`), MKV keyframe index, segment cache ✅
-- **Phase 4** — Persian subtitles ✅
-- **Phase 5** — own scraper + Persian / dubbed content
+جزئیات فنی پخش در بخش ۴ می‌آید.
+
+---
+
+## ۳. کد و ساختار
+
+### بک‌اند (`ako-film-backend`)
+
+- **NestJS** (۱۲) + TypeScript، **Postgres** (TypeORM، migration)، **Redis** (ioredis)، JWT (passport-jwt)
+- WebTorrent (موتور تورنت)، ffmpeg + ffprobe، svg-captcha، adm-zip و iconv-lite (زیرنویس)
+
+| پوشه `src/` | کار |
+|---|---|
+| `auth/` | ثبت‌نام، ورود، کپچا، JWT، گارد اختیاری |
+| `users/` | جدول کاربر و آواتار |
+| `tmdb/` | همه اطلاعات فیلم/سریال (لیست‌ها، جستجو، پیشنهاد، پیشنهاد خودکار، فصل‌ها) و نام‌های فارسی ژانر |
+| `streams/` | گرفتن منبع از Torrentio + تشخیص کدک از روی اسم فایل |
+| `torrent/` | موتور تورنت (`torrent.service`)، تشخیص و تبدیل (`media.service`)، HLS (`hls.service` و `mkv-cues`)، توکن ویدیو (`play-token`)، کنترلر پخش (`play.controller`)، بررسی کش لبه (`edge.controller`) |
+| `subtitles/` | جستجو در OpenSubtitles و SubDL، دانلود و پارس زیرنویس (SRT/ASS/VTT/ZIP) |
+| `library/` | ادامه تماشا، لیست تماشا، پسندیده‌ها، آمار، تاریخچه، ویرایش پروفایل و رمز |
+| `direct/` | CCloud: جستجو و پخش فایل‌های دوبله/زیرنویس‌چسبیده |
+| `database/` | data source و migrationها (جدول‌ها هنگام بالا آمدن سرور خودکار ساخته می‌شوند) |
+| `common/` | کلیدهای امنیتی، محدودیت تعداد درخواست، لینک دانلود، سقف دانلود همزمان، ترکرهای تورنت، پروکسی |
+
+### فرانت‌اند (`ako-film-frontend`)
+
+- **Next.js 16** (App Router) + React 19 + TypeScript، **Tailwind CSS 4**، فونت‌های Vazirmatn و Outfit (خودمیزبان)
+- `hls.js` (برای HLS در مرورگرهایی که پخش بومی HLS ندارند)
+- دو زبان `/fa` و `/en`؛ پیش‌فرض فارسی و راست‌به‌چپ
+
+| صفحه (`src/app/[locale]/`) | کار |
+|---|---|
+| `page` | صفحه اول: اسلایدر، ردیف‌ها (ادامه تماشا، لیست تماشا، ۱۰ برتر، ...) |
+| `movie`, `tv` | فهرست‌ها با فیلتر ژانر و مرتب‌سازی؛ پارامترهای آدرس مثل `?list=top250`، `?lang=ko`، `?country=IR`، `?genre=16` |
+| `[mediaType]/[id]` | صفحه فیلم/سریال: هیرو، بخش تماشا (فیلم‌ها)، کارت قسمت‌ها با خلاصه (سریال‌ها) |
+| `search`، `login`، `register` | جستجو، ورود و ثبت‌نام (کپچا) |
+| `profile`، `profile/settings` | پروفایل با چهار تب و تنظیمات (نام، آواتار، رمز) |
+| `terms`، `privacy`، ۴۰۴، `error` | صفحه‌های قانونی و خطا |
+
+مهم‌ترین کامپوننت‌ها: `Player` (پلیر کامل)، `StreamSection` (ردیف منبع‌ها + فیلتر کیفیت + انتخاب کیفیت)، `EpisodePanel` (پنل کناری قسمت)، `TvEpisodes` و `EpisodeList` (کارت قسمت‌ها)، `HeroCarousel`، `NavMenu`، `MediaBrowser`، `SearchBar` (جستجوی زنده)، `LibraryRows`، `LikeButton`، `WatchlistButton`، `AuthForm`.
+
+- `/api/*` در سایت از طریق Next (در حالت توسعه) یا Caddy (در production) به بک‌اند می‌رود؛ پس مرورگر فقط یک دامنه می‌بیند.
+
+---
+
+## ۴. پخش ویدیو (مهم‌ترین بخش)
+
+### مراحل
+
+1. **`POST /api/play/resolve`** body: `{ magnet, fileIdx?, season?, episode? }`
+   تورنت روی سرور اضافه می‌شود و متادیتا گرفته می‌شود (فقط تا ۶۰ ثانیه). فایل درست انتخاب می‌شود: `fileIdx` یا فایل بزرگ‌ترین ویدیو یا فایل `SxxEyy` در پک کامل فصل. خروجی `token` امضاشده (اعتبار ۱۲ ساعت) را دارد.
+2. **`GET /api/play/:hash/:idx/probe?t=`** با ffprobe روی فایل، کدک‌ها و مدت را می‌دهد و یکی از این حالت‌ها را انتخاب می‌کند:
+
+| حالت | چه وقت | چه کاری |
+|---|---|---|
+| **direct** | MP4/M4V/MOV/WebM با تصویر H.264/VP8/VP9/AV1 و صدای AAC/MP3/Opus/Vorbis/FLAC | فایل مستقیم با Range خوانده می‌شود؛ جلو و عقب رفتن خود مرورگر |
+| **remux** | تصویر برای مرورگر قابل پخش است ولی بسته‌بندی MKV/AVI است یا صدا AC3/DTS/... | تصویر کپی می‌شود و فقط صدا به AAC تبدیل می‌شود (سبک) |
+| **transcode** | HEVC/x265 یا 10-bit یا کدک دیگر | تصویر به H.264 تبدیل و حداکثر 1080p می‌شود (سنگین، سقف همزمان `FFMPEG_MAX_TRANSCODES`) |
+
+3. **پخش:**
+   - **`raw`**: بایت‌های فایل با پشتیبانی `Range` (برای direct؛ پخش و دانلود)
+   - **`live?start=&audio=`**: ffmpeg خروجی MP4 تکه‌تکه (fragmented MP4) از ثانیه `start` با ترک صدای دلخواه می‌سازد. برای جلو و عقب رفتن، دوباره با `start` جدید درخواست زده می‌شود.
+   - **`hls/index.m3u8`** و **`hls/:audio/:segment.ts`**: پخش HLS (پایین‌تر توضیح داده شده).
+4. **جلو و عقب رفتن و هماهنگی صدا و تصویر:** در حالت‌های remux/transcode که تصویر کپی می‌شود، ffmpeg فقط از «فریم کلیدی» می‌تواند شروع کند. سرور با یک اجرای خیلی کوتاه ffmpeg (`seek` endpoint) می‌فهمد پخش از کدام ثانیه شروع می‌شود و پلیر ساعت و زیرنویس را با همان تنظیم می‌کند. گزینه `-noaccurate_seek` باعث می‌شود صدا هم از همان فریم کلیدی شروع شود (قبلاً تا چند ثانیه اختلاف داشت).
+5. **نوار زمان** هنگام کلیک روی جای جدید همان‌جا می‌ماند تا بخش جدید آماده شود (`pendingSeek`).
+6. **اولویت تکه‌ها:** تکه‌های جلوی نقطه پخش «حیاتی» علامت می‌خورند (اندازه پنجره با سرعت دریافت تنظیم می‌شود). اگر فضای دیسک از `TORRENT_MIN_FREE_GB` کمتر باشد فقط پنجره کوچکی دور نقطه پخش انتخاب می‌شود. تورنت‌هایی که کسی نمی‌بیند بعد از `TORRENT_IDLE_MINUTES` پاک می‌شوند؛ تورنت در حال تماشا زودتر از بقیه حذف نمی‌شود (سقف `TORRENT_MAX_ACTIVE`).
+
+### HLS
+
+برای فایل‌هایی که به تبدیل نیاز دارند (MKV، x265، AC3...) HLS جای `live` را می‌گیرد. پیش‌فرض: **برای همه** (`HLS_MODE=all`).
+
+- **پلی‌لیست VOD** که همه تکه‌ها را از اول می‌شناسد؛ تکه‌ها با `-copyts` زمان‌های مطلق دارند تا تکه‌های ساخته‌شده در اجراهای مختلف روی یک خط زمانی جفت شوند.
+- **کپی تصویر در MKV:** زمان‌های فریم کلیدی از **فهرست Cues داخل MKV** خوانده می‌شود (چند خواندن کوچک، بدون دانلود کل فایل؛ `mkv-cues.ts`). برش دقیقاً روی فریم کلیدی.
+- **تبدیل (x265 و...):** تکه‌های ۴ ثانیه‌ای با فریم کلیدی اجباری؛ دو تکه اول ۲ ثانیه‌ای تا پخش سریع‌تر شروع شود.
+- **یک کار ffmpeg برای هر پخش**، از جایی که بیننده هست شروع می‌کند؛ پرش دورتر یعنی شروع دوباره ffmpeg از آن نقطه.
+- **تکه‌های ساخته‌شده روی دیسک می‌مانند** (تا `HLS_KEEP_MINUTES` بعد از آخرین بیننده): برگشت به نقطه دیده‌شده یا بیننده دوم همان فیلم تقریباً فوری است.
+- کار ffmpeg حدود ۱ دقیقه جلوتر از بیننده متوقف می‌شود (۱۰ تکه) تا CPU هدر نرود؛ تکه‌های موجود هیچ‌وقت دوباره ساخته نمی‌شوند.
+- **`hlsEfficient`:** فایل MP4 که فقط صدایش تبدیل می‌خواهد با روش ارزان‌تر `live` می‌رود (به‌جز روی اپل که HLS را همیشه می‌گیرد).
+- iPhone/iPad/Safari پخش HLS بومی دارند؛ دیگران `hls.js` را فقط در صورت نیاز بار می‌کنند.
+- `HLS_MODE`: `all` (پیش‌فرض) یا `apple` یا `off`.
+
+**نتیجه تست‌ها:** پرش به نقطه جدید با HLS حدود ۰.۴ ثانیه شد (روش قبلی ۱ تا ۵ ثانیه)؛ Chrome دسکتاپ، اندروید، Firefox و Safari مک (تست کاربر) همگی درست کار کرد. مصرف CPU: HLS برای فایل‌های x265 نیاز به همان تبدیل را دارد (کمی بیشتر)، بقیه نه.
+
+---
+
+## ۵. زیرنویس
+
+- جستجو: افزونه استریمو **OpenSubtitles** (`opensubtitles-v3.strem.io`، بدون کلید) + **SubDL** (با کلید `SUBDL_API_KEY`؛ هر زبان یک درخواست جدا تا انگلیسی جای فارسی را نگیرد).
+- مرتب‌سازی بر اساس «شباهت به نسخه فیلم» (گروه انتشار، منبع، کیفیت، واژه‌های مشترک)؛ خودکار بهترین زیرنویس فارسی انتخاب می‌شود.
+- انکودینگ: UTF-8 / UTF-16 / **Windows-1256** تشخیص داده می‌شود؛ `ي/ك` عربی به `ی/ک` فارسی تبدیل می‌شود.
+- پارس SRT / WebVTT / ASS / SSA / ZIP (انتخاب قسمت درست از داخل آرشیو).
+- پلیر زیرنویس را خودش روی تصویر می‌کشد: هماهنگی ±۰.۵ ثانیه، اندازه، رنگ، پس‌زمینه `فعال/خاموش`.
+- بارگذاری فایل زیرنویس از دستگاه کاربر (`POST /api/subtitles/parse`).
+- دانلود زیرنویس: `/api/subtitles/:id/srt?offset=` (UTF-8 با BOM، مناسب VLC و MX Player).
+- کش پاسخ‌ها در Redis.
+
+---
+
+## ۶. دانلود
+
+- کنار هر منبع، دکمه دانلود: `raw?dl=1` با هدر `Content-Disposition` — همان فایل اصلی تورنت و **قابل ادامه** (Range). سرور تکه‌های لازم را از تورنت می‌گیرد و همزمان به کاربر می‌دهد.
+- داخل پلیر: دکمه دانلود (فایل اصلی + زیرنویس SRT انتخاب‌شده).
+- سقف **۳ دانلود همزمان برای هر IP** (`DOWNLOADS_PER_IP`، در Redis شمارش می‌شود و با بستن اتصال آزاد می‌شود).
+
+---
+
+## ۷. حساب کاربری، امنیت
+
+- ثبت‌نام و ورود با ایمیل و رمز + **کپچای تصویری خودمیزبان** (`svg-captcha`؛ بدون گوگل یا Cloudflare، هر کد ۵ دقیقه اعتبار و یک بار مصرف). `CAPTCHA_ENABLED`
+- محدودیت تعداد: ورود ۱۰ بار در ۵ دقیقه، ثبت‌نام ۵ بار در ۱۰ دقیقه، کپچا ۳۰ در دقیقه، `resolve` ۲۰ در دقیقه برای هر کاربر (همه با Redis، پشت پروکسی IP واقعی از `X-Forwarded-For` و `TRUST_PROXY`).
+- **تماشا نیاز به ورود دارد** (`PLAY_REQUIRES_LOGIN=true`). مهمان هنگام زدن «پخش» به صفحه ورود و با ورود به همان قسمت برمی‌گردد.
+- JWT با `JWT_SECRET` هم در هدر `Authorization` هم `X-Auth-Token` پذیرفته می‌شود (برای پروکسی‌هایی که هدر اول را حذف می‌کنند).
+- کلیدهای امنیتی: در production اگر `JWT_SECRET` یا `PLAY_TOKEN_SECRET` نباشد یا کمتر از ۳۲ نویسه باشد سرور بالا نمی‌آید (`src/common/secrets.ts`).
+- لینک‌های ویدیو (`?t=`) امضاشده‌اند تا موتور از سرور به‌عنوان پروکسی باز استفاده نشود.
+- هدرهای امنیتی با helmet (بک‌اند) و Caddy (سایت).
+
+---
+
+## ۸. تصمیم‌ها و CCloud
+
+- **CCloud:** کاتالوگ شخص ثالث از فایل‌های HTTP با دوبله فارسی یا زیرنویس‌چسبیده. کدش کامل است (`CCLOUD_ENABLED` و `CCLOUD_PROXY_URL`) و از همان خط‌لوله `probe` → `raw`/`live`/HLS می‌رود، با توکن مستقل (`direct-<id>`).
+  ⚠️ سرورهای فایل آن فقط به IP ایران جواب می‌دهند؛ در سرور خارجی بدون سرور/پروکسی ایران کار نمی‌کند. API غیررسمی است.
+- **بازیابی رمز عبور:** فعلاً به تصمیم شما کنار گذاشته شده؛ برای انتشار عمومی لازم می‌شود.
+- **ترجمه فارسی خلاصه قسمت‌ها:** TMDB فقط برای بعضی سریال‌ها خلاصه فارسی دارد؛ بقیه باید ترجمه شوند (روش با شما).
+- **نام و پوستر:** همیشه از داده en-US (اورجینال)؛ خلاصه و ژانرها فارسی (با برگشت به انگلیسی اگر فارسی نبود). ژانرها از فهرست فارسی خودمان (`genres-fa.ts`).
+
+---
+
+## ۹. کش لبه ایران (آماده — فعلاً استفاده نمی‌شود)
+
+`deploy/edge/` آماده است برای وقتی که خواستیم سرعت کاربران ایرانی بیشتر شود یا ترافیک خارجی کم شود:
+
+```
+کاربر ─HTTPS─▶ [لبه: Caddy → کش nginx] ─HTTPS─▶ [سرور اصلی خارج]
+                      └─ tinyproxy ◀── سرور اصلی (CCloud)
+```
+
+- تکه‌های HLS بر اساس «مسیر» کش می‌شوند (بدون توکن در کلید). برای هر درخواست nginx از سرور اصلی (`/api/edge/auth`) می‌پرسد آیا توکن این بیننده برای این فایل معتبر است؛ جواب ۵ دقیقه کش می‌شود.
+- بایت‌های فایل (پخش MP4 مستقیم) در تکه‌های ۸ مگابایتی کش می‌شوند؛ دانلود کامل (`?dl=1`) بدون کش رد می‌شود. فایل‌های سایت چند هفته کش می‌شوند.
+- `tinyproxy` در لبه، دسترسی سرور اصلی به CCloud را ممکن می‌کند.
+- `./check.sh https://<domain>` بعد از راه‌اندازی: هر چهار درخواست با توکن جعلی باید ۴۰۳ بگیرند.
+- در سرور اصلی: `PUBLIC_DOMAIN`، `EDGE_IPS`، `CCLOUD_PROXY_URL` (در `.env.prod.example` توضیح داده شده).
+
+---
+
+## ۱۰. استقرار و عملیات
+
+**نیاز:** لینوکس با Docker و Compose، پورت‌های ۸۰ و ۴۴۳ باز، ۶۸۸۱ (TCP و UDP) و ۶۸۸۲ (UDP) برای تورنت، دامنه‌ای که DNS آن به سرور اشاره کند.
+
+```bash
+mkdir ~/ako && cd ~/ako
+git clone https://github.com/navidAbbasian/ako-film-backend.git
+git clone https://github.com/navidAbbasian/ako-film-frontend.git
+cd ako-film-backend/deploy
+cp .env.prod.example .env
+nano .env                         # DOMAIN، DB_PASSWORD، کلیدهای امنیتی، کلید TMDB...
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml logs -f api   # تماشای اولین راه‌اندازی
+```
+
+در اولین بالا آمدن: migrationها خودکار اجرا می‌شوند (جدول‌ها ساخته می‌شوند)، Caddy گواهی HTTPS را می‌گیرد و سایت روی `https://$DOMAIN` بالا می‌آید.
+
+**سرویس‌های `docker-compose.prod.yml`:** `caddy` (HTTPS و مسیرها)، `web` (سایت Next)، `api` (NestJS + ffmpeg + تورنت)، `postgres`، `redis`، `backup` (پشتیبان روزانه، نگهداری ۷ روز / ۴ هفته / ۶ ماه)، `uptime` (اختیاری با `--profile monitoring`).
+
+| کار | دستور (در پوشه `deploy/`) |
+|---|---|
+| به‌روزرسانی | `git -C .. pull && git -C ../../ako-film-frontend pull && docker compose -f docker-compose.prod.yml up -d --build` |
+| لاگ‌ها | `docker compose -f docker-compose.prod.yml logs -f --tail=200 api web caddy` |
+| بار سرور (تورنت‌ها، ffmpeg) | `curl -s "https://$DOMAIN/api/play/stats?key=$STATS_TOKEN"` |
+| مانیتورینگ و هشدار قطعی | `docker compose -f docker-compose.prod.yml --profile monitoring up -d` و تونل SSH به پورت 3001 |
+| پشتیبان‌گیری | `./backups/` (روزانه) |
+| بازگردانی پشتیبان | `gunzip -c backups/daily/<file>.sql.gz \| docker compose -f docker-compose.prod.yml exec -T postgres psql -U $DB_USER $DB_NAME` |
+| برگشت به نسخه قبل | `git -C .. checkout v0.1.0 && git -C ../../ako-film-frontend checkout v0.1.0 && docker compose … up -d --build` |
+
+- فایل‌های `.env` فقط روی سرور هستند و هیچ‌وقت کامیت نمی‌شوند. `.env.example` (توسعه) و `deploy/.env.prod.example` (production) همه تنظیمات را با توضیح دارند.
+- گیت: کامیت‌ها خطی روی `main`؛ تگ `v0.1.0` = پایه پیش از HLS.
+- یک Dockerfile برای هر ریپو. نصب پکیج `ffmpeg` در ایمیج بک‌اند.
+
+---
+
+## ۱۱. سرور برای هدف فعلی: ۱۵ کاربر همزمان، یک سرور خارجی
+
+**مبنای حساب:**
+- هر بیننده 1080p حدود ۴ تا ۶ مگابیت بر ثانیه ← ۱۵ بیننده × ۵ ≈ **۷۵ مگابیت** (پهنای باند ۱ گیگابیت خیلی بیشتر از کافی است)
+- حداکثر ۳ تبدیل همزمان (`FFMPEG_MAX_TRANSCODES`) × ۲ تا ۴ هسته
+- حداکثر ۱۰ تورنت فعال همزمان × ۲ تا ۴ گیگابایت ≈ ۲۰ تا ۴۰ گیگابایت
+- کش HLS برای پخش‌های فعال: چند گیگابایت
+
+| | حداقل | پیشنهادی |
+|---|---|---|
+| تعداد سرور | ۱ | ۱ |
+| CPU | ۸ هسته | ۱۲ تا ۱۶ هسته |
+| RAM | ۱۶ گیگابایت | ۳۲ گیگابایت |
+| دیسک | ۵۱۲ گیگابایت NVMe | ۱ ترابایت NVMe |
+| پهنای باند | ۱ گیگابیت نامحدود | ۱ گیگابایت نامحدود |
+| کارت گرافیک | لازم نیست | لازم نیست |
+| مکان | خارج از ایران | خارج از ایران |
+
+- پورت‌های باز: ۸۰ و ۴۴۳ (وب)، ۶۸۸۱ (TCP و UDP) و ۶۸۸۲ (UDP) برای تورنت
+- حداقل ۵۰ گیگابایت دیسک برای سیستم‌عامل، Docker، دیتابیس و تصاویر
+
+**برای آینده (تخمین، اگر کاربران بیشتر شدند):**
+
+| | ۱۵۰ کاربر همزمان | ۴۰۰ کاربر همزمان | ۱۰۰۰ کاربر همزمان |
+|---|---|---|---|
+| سرور خارجی | ۱۲ هسته، ۳۲ گیگ، ۱ ترابایت NVMe، ۱ گیگابیت نامحدود | ۲۴ هسته، ۶۴ گیگ، ۲ ترابایت، ۱ تا ۳ گیگابیت | ۱ سرور وب + ۳ سرور استریم (هر کدام ۲۴ هسته، ۶۴ گیگ، ۲ ترابایت، ۱۰ گیگابیت) |
+| سرور ایرانی (کش) | لازم نیست | ۱ سرور: ۴ هسته، ۳۲ گیگ، ۲ تا ۴ ترابایت SSD | ۳ تا ۵ سرور: هر کدام ۸ هسته، ۳۲ گیگ، ۲ تا ۴ ترابایت |
+
+این عددها تخمین مهندسی‌اند؛ با آمار واقعی داشبورد بار سرور دقیق‌تر می‌شوند. چند سرور استریم (فرستادن هر فیلم به یک سرور ثابت) و سرور لبه تا رسیدن به آن سطح لازم نیستند.
+
+---
+
+## ۱۲. تصمیم موتور تورنت: WebTorrent می‌ماند
+
+مقایسه WebTorrent (فعلی) با **rqbit v9.1** (موتور Rust) با یک فیلم محبوب (Sintel) و ۸ فیلم پربیننده همزمان، از حالت خالی (۱۷ دسامبر ۲۰۲۶):
+
+| | WebTorrent (فعلی) | rqbit |
+|---|---|---|
+| زمان آماده شدن متادیتا (۸ تورنت همزمان) | **۰.۳۵ تا ۱.۲ ثانیه** | ۰.۷ تا ۳.۵ ثانیه |
+| اولین ۱ مگابایت (میانه) | ۰.۴۲ ثانیه | ۰.۳۱ ثانیه |
+| پرش به ثانیه ۶۰ مگابایت (میانه) | ۰.۳۱ ثانیه | ۰.۲۰ ثانیه |
+| RAM (۸ تورنت فعال) | حدود ۷۳۰ مگابایت (کل بک‌اند حدود ۳۰۰ مگابایت پایه) | **حدود ۶۰ مگابایت** |
+| CPU (۸ فیلم، اولین مگابایت) | حدود ۳۹ ثانیه | حدود ۵۰ ثانیه (نتیجه قطعی نبود) |
+
+**تصمیم:** WebTorrent می‌ماند — باز کردن تورنت‌ها با آن سریع‌تر است و مصرف حافظه rqbit برای هدف فعلی (۱۵ کاربر، سرور ۳۲ گیگابایتی) مزیتی نیست. عوض کردن موتور یعنی بازنویسی پخش، جلو/عقب و اولویت تکه‌ها.
+**چه وقت دوباره بررسی شود:** اگر مصرف RAM یا CPU در داشبورد مشکلی نشان داد (مثلاً ۱۰ تورنت همزمان بیش از ۱ گیگابایت) یا اگر به چند سرور با RAM محدود رسیدیم.
+
+---
+
+## ۱۳. تاریخچه فازها
+
+- **فاز ۱** — اطلاعات TMDB، حساب کاربری، JWT ✅
+- **فاز ۲** — Torrentio، موتور تورنت روی سرور، پخش با جلو/عقب، ffmpeg (direct / remux / transcode) ✅
+- **فاز ۳** — HLS برای همه، کش تکه‌ها، موتور تورنت انتخاب‌شده ✅ (بخش‌های چند سرور و GPU لازم نشد)
+- **فاز ۴** — زیرنویس فارسی ✅
+- **فاز ۵** — CCloud (کد آماده، نیاز به سرور ایران)؛ اسکرپر اختصاصی و محتوای فارسی/دوبله بعدی
+
+---
+
+## ۱۴. 📋 اقدامات باقی‌مانده
+
+### الف) انتشار روی سرور واقعی — تخمین: ۱ تا ۲ روز
+
+- [ ] خرید سرور خارجی (طبق بخش ۱۱) و دامنه
+- [ ] اجرای مراحل بخش ۱۰: کلون هر دو ریپو، پر کردن `.env`، `docker compose up -d --build`
+- [ ] تنظیم `TMDB_API_KEY`، `SUBDL_API_KEY` و کلیدهای امنیتی روی سرور
+- [ ] تست کامل بعد از راه‌اندازی: ثبت‌نام، تماشا، زیرنویس، دانلود، پروفایل
+- [ ] تست روی آیفون / Safari واقعی و اندروید (پخش، جلو و عقب، تعویض ترک صدا)
+- [ ] پشتیبان‌گیری: فایل‌های `deploy/backups/` را جایی بیرون از سرور هم کپی کردن
+- [ ] مانیتورینگ: روشن کردن Uptime Kuma و هشدار قطعی (تلگرام یا ایمیل)
+- [ ] تنظیم `NEXT_PUBLIC_CONTACT_EMAIL` برای صفحه‌های قوانین و حریم خصوصی
+- [ ] تست بار با ابزار شبیه‌سازی ۱۵ کاربر همزمان
+
+### ب) تصمیم‌ها و کارهای خارج از کد
+
+- [ ] **بازیابی رمز عبور** — کنار گذاشته شده؛ برای انتشار عمومی لازم است (ایمیل یا پیامک)
+- [ ] **CCloud** — کد آماده است؛ به یک سرور یا پروکسی داخل ایران نیاز دارد
+- [ ] **ترجمه فارسی خلاصه قسمت‌ها** — انتخاب روش: ترجمه گوگل (رایگان و غیررسمی)، سرویس پولی، هوش مصنوعی، یا مترجم روی سرور خودمان
+- [ ] **بازبینی حقوقی** متن «قوانین استفاده» و «حریم خصوصی» (فعلاً پیش‌نویس‌اند)
+- [ ] **هاستینگ** — سروری که به‌خاطر شکایت کپی‌رایت سرور را نبندد
+- [ ] **مجوز TMDB** — استفاده رایگان از API فقط برای کار غیرتجاری است؛ اگر سایت درآمد داشته باشد قرارداد تجاری با TMDB لازم است
+- [ ] **ریسک فیلترینگ** دامنه در ایران و تصمیم‌گیری برای آن
+
+### ج) آینده (بعد از انتشار و با رشد کاربران)
+
+- [ ] سرور لبه ایران (`deploy/edge`) — سرعت بیشتر برای کاربران ایرانی و ترافیک خارجی کمتر
+- [ ] چند سرور استریم (فرستادن هر فیلم به یک سرور ثابت) — وقتی از حدود ۴۰۰ کاربر همزمان گذشتیم
+- [ ] تبدیل با کارت گرافیک (برای فیلم‌های x265)
+- [ ] نصب سایت روی صفحه اصلی گوشی (PWA)
+- [ ] پیشنهاد فیلم بر اساس سلیقه کاربر
+- [ ] اعلان قسمت جدید برای سریال‌های لیست تماشا
+- [ ] چند پروفایل در یک حساب
+- [ ] پنل مدیریت (کاربران، بار سرور، تورنت‌های فعال)
+- [ ] تست‌های کامل‌تر (e2e) برای مسیرهای اصلی
+- [ ] اسکرپر اختصاصی و محتوای فارسی / دوبله
+
+---
+
+## ۱۵. توسعه محلی
+
+```bash
+# ۱) زیرساخت (Postgres روی پورت 5433 و Redis روی 6379)
+cd ako-film-backend && docker compose up -d
+
+# ۲) تنظیمات — کپی و کلید رایگان TMDB
+cp .env.example .env        # سپس TMDB_API_KEY
+
+# ۳) اجرا
+pnpm install
+pnpm start:dev              # http://localhost:4000/api
+
+# ۴) فرانت‌اند
+cd ../ako-film-frontend && pnpm install && pnpm dev   # http://localhost:3000
+```
+
+- تست‌های بک‌اند: `pnpm test` · migration جدید: `pnpm migration:generate src/database/migrations/<Name>` · اجرای migration: `pnpm migration:run`
+- وضعیت سرور در توسعه: `GET /api/play/stats` (از localhost بدون کلید)
+- در فرانت‌اند: `BACKEND_URL` (پیش‌فرض `http://localhost:4000`)، `NEXT_PUBLIC_CONTACT_EMAIL`، `DEV_ORIGINS` برای دامنه پیش‌نمایش در حالت توسعه
+- برای تست HLS در Chrome: در کنسول مرورگر `localStorage.setItem('ako_hls', '1')` (خاموش کردن: `0`)
+- در این محیط توسعه: پورت‌ها خروجی محیط کاری را نادیده بگیرید → بک‌اند را با `PORT=4000 pnpm start:dev` اجرا کنید
+
+---
+
+## ۱۶. API (خلاصه)
+
+همه مسیرها زیر `/api`. مسیرهای `media` و `streams` پارامتر `lang=en|fa` را می‌پذیرند. مسیرهای `/me/*` به JWT نیاز دارند؛ مسیرهای `play` و `direct` به توکن ویدیو (`?t=`).
+
+| متد | مسیر | کار |
+|---|---|---|
+| GET | `/health` | بررسی سلامت |
+| GET | `/auth/captcha` | کپچای جدید `{ id, svg }` |
+| POST | `/auth/register`، `/auth/login` | با `captchaId` و `captchaAnswer` → `{ user, accessToken }` |
+| GET | `/auth/me` | کاربر فعلی |
+| GET | `/media/trending`، `/featured`، `/popular/:type`، `/top-rated/:type`، `/now-playing`، `/upcoming`، `/on-the-air`، `/airing-today` | فهرست‌ها (`?page=`) |
+| GET | `/media/discover/:type` | `?genre=&sort=&language=&country=&top=1` |
+| GET | `/media/search`، `/suggest` | جستجو و پیشنهاد زنده |
+| GET | `/media/genres/:type` | ژانرها با نام فارسی |
+| GET | `/media/:type/:id`، `/media/:type/:id/recommendations`، `/media/tv/:id/season/:n` | جزئیات، پیشنهادها، قسمت‌های فصل |
+| GET | `/streams/movie/:imdbId`، `/streams/series/:imdbId/:s/:e` | منبع‌های Torrentio |
+| POST | `/play/resolve` | `{ magnet, fileIdx?, season?, episode? }` → فایل + توکن |
+| GET | `/play/:hash/:idx/probe?t=` | تشخیص کدک و حالت پخش + `hls` و `hlsEfficient` |
+| GET | `/play/:hash/:idx/raw?t=[&dl=1]` | بایت‌های فایل (Range) / دانلود |
+| GET | `/play/:hash/:idx/live?t=&start=&audio=` | جریان MP4 تکه‌تکه (remux/transcode) |
+| GET | `/play/:hash/:idx/seek?t=&start=` | زمان واقعی شروع (فریم کلیدی) |
+| GET | `/play/:hash/:idx/hls/index.m3u8?t=&audio=` و `.../hls/:audio/:n.ts` | HLS |
+| GET | `/play/:hash/status?t=` | تعداد منبع، سرعت، پیشرفت |
+| GET | `/play/stats?key=` | بار موتور و ffmpeg (کلید `STATS_TOKEN` یا localhost) |
+| GET | `/subtitles?type=&imdbId=&season=&episode=&langs=fa,en&release=` | جستجوی زیرنویس |
+| GET | `/subtitles/:id/cues`، `/vtt`، `/srt?offset=&name=` | زیرنویس |
+| POST | `/subtitles/parse` | فایل زیرنویس بارگذاری‌شده `{ data: base64 }` |
+| GET/PUT/DELETE | `/me/progress[/:type/:id]` | ادامه تماشا |
+| GET/PUT/DELETE | `/me/watchlist[/:type/:id]` | لیست تماشا |
+| GET/PUT/DELETE | `/me/likes[/:type/:id]` | پسندیده‌ها |
+| PATCH | `/me` | نام و آواتار |
+| POST | `/me/password` | تغییر رمز |
+| GET | `/me/stats`، `/me/history` | آمار و تاریخچه |
+| GET | `/direct?type=&title=&year=&season=&episode=` | منبع‌های CCloud |
+| POST | `/direct/resolve`، GET `/direct/:id/{probe,raw,live,seek,hls/...}` | پخش CCloud (مثل torrent) |
+| GET | `/edge/auth` | بررسی توکن برای کش لبه (`X-Original-URI`) |
