@@ -69,6 +69,11 @@ services:
       # served under /grafana so it can sit behind the site's proxy / reverse proxy
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3002/grafana/}
+      # Requests reach Grafana through the site's proxy: the browser's Origin
+      # is the site's public URL, not Grafana's own address. Accept it.
+      # (scheme + host only — no path)
+      GF_SECURITY_CSRF_TRUSTED_ORIGINS: ${GRAFANA_PUBLIC_ORIGIN:-http://localhost:3000}
+      GF_LIVE_ALLOWED_ORIGINS: ${GRAFANA_PUBLIC_ORIGIN:-http://localhost:3000}
       # Telegram bot for alerts (contact point, see monitoring/grafana/provisioning/alerting)
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}

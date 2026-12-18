@@ -467,3 +467,5 @@ cd ako-film-backend/deploy
 docker compose -f docker-compose.monitoring.yml up -d    # نیاز به docker compose اصلی که در حال اجرا باشد
 # باز کردن: https://$DOMAIN/grafana   (کاربر admin / رمز GRAFANA_PASSWORD از deploy/.env)
 ```
+در `deploy/.env` روی سرور این دو را هم برابر دامنه بگذارید: `GRAFANA_PUBLIC_ORIGIN=https://$DOMAIN` و `GRAFANA_ROOT_URL=https://$DOMAIN/grafana/` (برای بررسی CSRF گرافانا که Origin مرورگر را با Host درخواست مقایسه می‌کند).
+در حالت توسعه (بدون Caddy) مسیر `/grafana` در خود سایت با یک route در `src/app/grafana/[[...path]]/route.ts` به گرافانا فرستاده می‌شود و Host مرورگر حفظ می‌شود؛ در production این کار را Caddy انجام می‌دهد.
