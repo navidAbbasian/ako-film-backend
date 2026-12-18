@@ -15,7 +15,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { timingSafeEqual } from 'crypto';
 import { AdsService } from './ads.service';
-import { CreateAdDto, UpdateAdDto } from './ads.dto';
+import { CreateAdDto, UpdateAdDto, UpdateAdSettingsDto } from './ads.dto';
 
 /** Simple shared-secret guard: header X-Admin-Token must equal ADMIN_TOKEN. */
 function adminTokenOk(expected: string, got: string | undefined): boolean {
@@ -55,6 +55,16 @@ export class AdsAdminController {
   @Get()
   list() {
     return this.ads.listAll();
+  }
+
+  @Get('settings')
+  settings() {
+    return this.ads.settings();
+  }
+
+  @Patch('settings')
+  updateSettings(@Body() dto: UpdateAdSettingsDto) {
+    return this.ads.updateSettings(dto);
   }
 
   @Post()

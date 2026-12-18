@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  PrimaryColumn,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -30,6 +31,10 @@ export class Ad {
   @Column({ type: 'varchar', nullable: true })
   imageUrl: string | null;
 
+  /** Banner only: square → bottom-left corner, rectangle → wide bar at the bottom. */
+  @Column({ type: 'varchar', length: 10, default: 'rectangle' })
+  placement: 'square' | 'rectangle';
+
   @Column({ type: 'varchar', nullable: true })
   linkUrl: string | null;
 
@@ -57,6 +62,13 @@ export class Ad {
   @Column({ type: 'int', default: 0 })
   clicks: number;
 
+  /** Pre-roll ads: how often the viewer skipped / watched to the end. */
+  @Column({ type: 'int', default: 0 })
+  skips: number;
+
+  @Column({ type: 'int', default: 0 })
+  completes: number;
+
   @CreateDateColumn()
   createdAt: Date;
 
@@ -72,5 +84,42 @@ export interface PublicAd {
   videoUrl?: string | null;
   imageUrl?: string | null;
   linkUrl?: string | null;
+  placement?: 'square' | 'rectangle' | null;
   skipAfterSeconds?: number | null;
+}
+
+/**
+ * Global ad settings (one row, id = 1). Changed from the admin panel.
+ */
+@Entity('ad_settings')
+export class AdSettings {
+  @PrimaryColumn({ type: 'int' })
+  id: number;
+
+  @Column({ default: true })
+  prerollEnabled: boolean;
+
+  @Column({ default: true })
+  bannersEnabled: boolean;
+
+  /**
+   * How often banners appear while watching (film minutes).
+   * 0 = right at the start (used for testing); e.g. 20 = every 20 minutes.
+   */
+  @Column({ type: 'int', default: 0 })
+  bannerIntervalMinutes: number;
+
+  /** Auto-hide banners after this many seconds (0 = stay until closed). */
+  @Column({ type: 'int', default: 0 })
+  bannerDurationSeconds: number;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
+}
+
+export interface PublicAdSettings {
+  prerollEnabled: boolean;
+  bannersEnabled: boolean;
+  bannerIntervalMinutes: number;
+  bannerDurationSeconds: number;
 }

@@ -34,6 +34,11 @@ export class CreateAdDto {
   @MaxLength(500)
   linkUrl?: string;
 
+  /** Banner only: square (bottom-left) or rectangle (bottom bar). */
+  @IsOptional()
+  @IsIn(['square', 'rectangle'])
+  placement?: 'square' | 'rectangle';
+
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -81,6 +86,10 @@ export class UpdateAdDto {
   linkUrl?: string | null;
 
   @IsOptional()
+  @IsIn(['square', 'rectangle'])
+  placement?: 'square' | 'rectangle';
+
+  @IsOptional()
   @IsInt()
   @Min(0)
   @Max(120)
@@ -103,4 +112,28 @@ export class UpdateAdDto {
   @IsOptional()
   @IsISO8601()
   endsAt?: string | null;
+}
+
+export class UpdateAdSettingsDto {
+  @IsOptional()
+  @IsBoolean()
+  prerollEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  bannersEnabled?: boolean;
+
+  /** 0 = show banners right from the start; 20 = every 20 minutes of the film. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(240)
+  bannerIntervalMinutes?: number;
+
+  /** Auto-hide banners after N seconds (0 = keep until closed). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  bannerDurationSeconds?: number;
 }

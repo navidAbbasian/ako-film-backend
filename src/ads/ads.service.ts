@@ -10,8 +10,13 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import type Redis from 'ioredis';
 import { Repository } from 'typeorm';
-import { Ad, type PublicAd } from './ad.entity';
-import { CreateAdDto, UpdateAdDto } from './ads.dto';
+import {
+  Ad,
+  AdSettings,
+  type PublicAd,
+  type PublicAdSettings,
+} from './ad.entity';
+import { CreateAdDto, UpdateAdDto, UpdateAdSettingsDto } from './ads.dto';
 import { REDIS_CLIENT } from '../redis/redis.module';
 
 export type AdKind = 'preroll' | 'banner';
@@ -24,6 +29,8 @@ export class AdsService implements OnModuleInit {
 
   constructor(
     @InjectRepository(Ad) private readonly ads: Repository<Ad>,
+    @InjectRepository(AdSettings)
+    private readonly settingsRepo: Repository<AdSettings>,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly config: ConfigService,
   ) {}
@@ -41,10 +48,64 @@ export class AdsService implements OnModuleInit {
     return `ads:active:${kind}`;
   }
 
+  private settingsKey() {
+    return 'ads:settings';
+  }
+
   private async invalidate() {
     await this.redis
-      .del(this.cacheKey('preroll'), this.cacheKey('banner'))
+      .del(
+        this.cacheKey('preroll'),
+        this.cacheKey('banner'),
+        this.settingsKey(),
+      )
       .catch(() => undefined);
+  }
+
+  private toPublicSettings(s: AdSettings): PublicAdSettings {
+    return {
+      prerollEnabled: s.prerollEnabled,
+      bannersEnabled: s.bannersEnabled,
+      bannerIntervalMinutes: s.bannerIntervalMinutes,
+      bannerDurationSeconds: s.bannerDurationSeconds,
+    };
+  }
+
+  /** Global ad settings (row id = 1, created on first read). */
+  async settings(): Promise<AdSettings> {
+    let row = await this.settingsRepo.findOne({ where: { id: 1 } });
+    if (!row) {
+      row = await this.settingsRepo.save(
+        this.settingsRepo.create({
+          id: 1,
+          prerollEnabled: true,
+          bannersEnabled: true,
+          bannerIntervalMinutes: 0,
+          bannerDurationSeconds: 0,
+        }),
+      );
+    }
+    return row;
+  }
+
+  async publicSettings(): Promise<PublicAdSettings> {
+    const cached = await this.redis.get(this.settingsKey()).catch(() => null);
+    if (cached) return JSON.parse(cached) as PublicAdSettings;
+    const out = this.toPublicSettings(await this.settings());
+    await this.redis
+      .set(this.settingsKey(), JSON.stringify(out), 'EX', CACHE_TTL)
+      .catch(() => undefined);
+    return out;
+  }
+
+  async updateSettings(dto: UpdateAdSettingsDto): Promise<AdSettings> {
+    const row = await this.settings();
+    for (const [k, v] of Object.entries(dto)) {
+      if (v !== undefined) (row as unknown as Record<string, unknown>)[k] = v;
+    }
+    const saved = await this.settingsRepo.save(row);
+    await this.invalidate();
+    return saved;
   }
 
   private toPublic(ad: Ad): PublicAd {
@@ -55,6 +116,7 @@ export class AdsService implements OnModuleInit {
       videoUrl: ad.kind === 'preroll' ? ad.videoUrl : null,
       imageUrl: ad.kind === 'banner' ? ad.imageUrl : null,
       linkUrl: ad.linkUrl,
+      placement: ad.kind === 'banner' ? ad.placement : null,
       skipAfterSeconds: ad.kind === 'preroll' ? ad.skipAfterSeconds : null,
     };
   }
@@ -84,9 +146,16 @@ export class AdsService implements OnModuleInit {
 
   /** View / click counters. Unknown ids are ignored. */
   async record(id: string, type: AdEvent): Promise<void> {
-    if (type === 'impression')
-      await this.ads.increment({ id }, 'impressions', 1);
-    else if (type === 'click') await this.ads.increment({ id }, 'clicks', 1);
+    const col: Record<
+      AdEvent,
+      'impressions' | 'clicks' | 'skips' | 'completes'
+    > = {
+      impression: 'impressions',
+      click: 'clicks',
+      skip: 'skips',
+      complete: 'completes',
+    };
+    await this.ads.increment({ id }, col[type], 1);
   }
 
   // ---- admin ----
@@ -103,6 +172,8 @@ export class AdsService implements OnModuleInit {
       videoUrl: dto.videoUrl ?? null,
       imageUrl: dto.imageUrl ?? null,
       linkUrl: dto.linkUrl ?? null,
+      placement:
+        dto.kind === 'banner' ? (dto.placement ?? 'rectangle') : 'rectangle',
       skipAfterSeconds: dto.skipAfterSeconds ?? 10,
       priority: dto.priority ?? 0,
       active: dto.active ?? true,
@@ -166,17 +237,19 @@ export class AdsService implements OnModuleInit {
       }),
       this.ads.create({
         kind: 'banner',
+        placement: 'square',
         title: 'آکو فیلم — فیلم‌های تازه هر هفته',
-        imageUrl: 'https://picsum.photos/seed/akofilm/560/320',
+        imageUrl: 'https://picsum.photos/seed/akofilm/320/320',
         linkUrl: 'https://www.themoviedb.org/',
         priority: 5,
         active: true,
       }),
       this.ads.create({
         kind: 'banner',
-        title: 'تبلیغ نمونه دوم',
+        placement: 'rectangle',
+        title: 'تبلیغ نمونه دوم — بنر مستطیلی',
         imageUrl:
-          'https://placehold.co/560x320/1e3a8a/ffffff/png?text=Ako+Film',
+          'https://placehold.co/960x200/1e3a8a/ffffff/png?text=Ako+Film',
         linkUrl: 'https://example.com/',
         priority: 1,
         active: true,

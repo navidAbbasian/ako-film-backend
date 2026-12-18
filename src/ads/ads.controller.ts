@@ -33,6 +33,12 @@ export class AdsController {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
+  /** Global settings: what to show and when (interval, auto-hide…). */
+  @Get('config')
+  config() {
+    return this.ads.publicSettings();
+  }
+
   /** GET /api/ads?kind=preroll|banner */
   @Get()
   list(@Query('kind') kind?: string) {
