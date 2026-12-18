@@ -99,8 +99,15 @@ export class AdSettings {
   @Column({ default: true })
   prerollEnabled: boolean;
 
+  /** Master switch (true when either banner shape is on). */
   @Column({ default: true })
   bannersEnabled: boolean;
+
+  @Column({ default: true })
+  squareBannersEnabled: boolean;
+
+  @Column({ default: true })
+  rectangleBannersEnabled: boolean;
 
   /**
    * How often banners appear while watching (film minutes).
@@ -120,6 +127,8 @@ export class AdSettings {
 export interface PublicAdSettings {
   prerollEnabled: boolean;
   bannersEnabled: boolean;
+  squareBannersEnabled: boolean;
+  rectangleBannersEnabled: boolean;
   bannerIntervalMinutes: number;
   bannerDurationSeconds: number;
 }

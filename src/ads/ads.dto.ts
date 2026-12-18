@@ -1,15 +1,22 @@
 import {
   IsBoolean,
+  Matches,
   IsIn,
   IsInt,
   IsISO8601,
   IsOptional,
   IsString,
-  IsUrl,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+
+/**
+ * Ad media URLs: an absolute http(s) URL or a file uploaded from the admin
+ * panel (POST /api/admin/ads/upload → /api/ads/media/<name>).
+ */
+export const AD_MEDIA_URL =
+  /^(https?:\/\/[^\s]+|\/api\/ads\/media\/[A-Za-z0-9._-]+)$/;
 
 export class CreateAdDto {
   @IsIn(['preroll', 'banner'])
@@ -20,17 +27,17 @@ export class CreateAdDto {
   title: string;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   videoUrl?: string;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   imageUrl?: string;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   linkUrl?: string;
 
@@ -71,17 +78,17 @@ export class UpdateAdDto {
   title?: string;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   videoUrl?: string | null;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   imageUrl?: string | null;
 
   @IsOptional()
-  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @Matches(AD_MEDIA_URL)
   @MaxLength(500)
   linkUrl?: string | null;
 
@@ -122,6 +129,14 @@ export class UpdateAdSettingsDto {
   @IsOptional()
   @IsBoolean()
   bannersEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  squareBannersEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  rectangleBannersEnabled?: boolean;
 
   /** 0 = show banners right from the start; 20 = every 20 minutes of the film. */
   @IsOptional()

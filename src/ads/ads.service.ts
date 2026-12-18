@@ -65,7 +65,9 @@ export class AdsService implements OnModuleInit {
   private toPublicSettings(s: AdSettings): PublicAdSettings {
     return {
       prerollEnabled: s.prerollEnabled,
-      bannersEnabled: s.bannersEnabled,
+      bannersEnabled: s.squareBannersEnabled || s.rectangleBannersEnabled,
+      squareBannersEnabled: s.squareBannersEnabled,
+      rectangleBannersEnabled: s.rectangleBannersEnabled,
       bannerIntervalMinutes: s.bannerIntervalMinutes,
       bannerDurationSeconds: s.bannerDurationSeconds,
     };
@@ -80,6 +82,8 @@ export class AdsService implements OnModuleInit {
           id: 1,
           prerollEnabled: true,
           bannersEnabled: true,
+          squareBannersEnabled: true,
+          rectangleBannersEnabled: true,
           bannerIntervalMinutes: 0,
           bannerDurationSeconds: 0,
         }),
@@ -103,6 +107,8 @@ export class AdsService implements OnModuleInit {
     for (const [k, v] of Object.entries(dto)) {
       if (v !== undefined) (row as unknown as Record<string, unknown>)[k] = v;
     }
+    row.bannersEnabled =
+      row.squareBannersEnabled || row.rectangleBannersEnabled;
     const saved = await this.settingsRepo.save(row);
     await this.invalidate();
     return saved;

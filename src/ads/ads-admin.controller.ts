@@ -1,21 +1,25 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   ForbiddenException,
   Get,
-  Headers,
   HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import { timingSafeEqual } from 'crypto';
 import { AdsService } from './ads.service';
 import { CreateAdDto, UpdateAdDto, UpdateAdSettingsDto } from './ads.dto';
+import { adsUploadOptions } from './ads-upload';
 
 /** Simple shared-secret guard: header X-Admin-Token must equal ADMIN_TOKEN. */
 function adminTokenOk(expected: string, got: string | undefined): boolean {
@@ -55,6 +59,18 @@ export class AdsAdminController {
   @Get()
   list() {
     return this.ads.listAll();
+  }
+
+  /** Upload an ad video or banner image (multipart field "file") → { url }. */
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file', adsUploadOptions()))
+  upload(@UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new BadRequestException('No file received (field "file")');
+    return {
+      url: `/api/ads/media/${file.filename}`,
+      size: file.size,
+      name: file.originalname,
+    };
   }
 
   @Get('settings')
