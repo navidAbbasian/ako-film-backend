@@ -469,3 +469,42 @@ docker compose -f docker-compose.monitoring.yml up -d    # نیاز به docker 
 ```
 در `deploy/.env` روی سرور این دو را هم برابر دامنه بگذارید: `GRAFANA_PUBLIC_ORIGIN=https://$DOMAIN` و `GRAFANA_ROOT_URL=https://$DOMAIN/grafana/` (برای بررسی CSRF گرافانا که Origin مرورگر را با Host درخواست مقایسه می‌کند).
 در حالت توسعه (بدون Caddy) مسیر `/grafana` در خود سایت با یک route در `src/app/grafana/[[...path]]/route.ts` به گرافانا فرستاده می‌شود و Host مرورگر حفظ می‌شود؛ در production این کار را Caddy انجام می‌دهد.
+
+---
+
+## ۱۹. 📣 تبلیغات
+
+دو نوع تبلیغ در پلیر:
+
+**۱) ویدیوی تبلیغاتی قبل از فیلم (Pre-roll)**
+- قبل از شروع فیلم اصلی پخش می‌شود؛ در همین مدت فیلم اصلی در پس‌زمینه بافر می‌شود.
+- `skipAfterSeconds` (پیش‌فرض ۱۰ ثانیه): تا آن موقع دکمه رد کردن نیست و شمارش معکوس («رد کردن تبلیغ در ۷ ثانیه») نشان داده می‌شود؛ بعد از آن دکمه «رد کردن تبلیغ» می‌آید.
+- اگر تبلیغ کوتاه‌تر از زمان رد کردن باشد، دکمه بلافاصله هست. اگر لود نشد یا خطا داد، مستقیم فیلم اصلی شروع می‌شود. اگر مرورگر پخش خودکار را اجازه ندهد، دکمه پخش روی تبلیغ نشان داده می‌شود.
+- داخل صفحه تبلیغ: برچسب زرد «تبلیغ»، نام کمپین، لینک «اطلاعات بیشتر» (اختیاری)، صدا و تمام‌صفحه.
+- بعد از رد کردن یا تمام شدن تبلیغ، فیلم اصلی از همان‌جا که بافر شده شروع می‌شود.
+- با عوض کردن منبع داخل پلیر، تبلیغ دوباره پخش نمی‌شود.
+
+**۲) بنر تبلیغاتی (مثل بنرهای یوتیوب)**
+- کارت کوچک گوشه پایین پلیر با عکس، نام و برچسب «تبلیغ»؛ با دکمه **✕** گوشه‌اش بسته می‌شود.
+- تا دو بنر کنار هم؛ با کلیک روی بنر، لینک آن در تب جدید باز می‌شود.
+
+**جدول دیتابیس `ads`** (migration: `1797629492329-Ads.ts`): نوع (`preroll`/`banner`)، عنوان، `videoUrl` یا `imageUrl`، `linkUrl`، `skipAfterSeconds`، `priority` (بالاتر اول)، `active`، بازه زمانی اختیاری (`startsAt`/`endsAt`)، و شمارنده‌های `impressions` و `clicks`.
+
+**API:**
+| متد | مسیر | کار |
+|---|---|---|
+| GET | `/api/ads?kind=preroll\|banner` | تبلیغ‌های فعال (کش ۶۰ ثانیه) |
+| POST | `/api/ads/:id/event` body `{ "type": "impression" \| "click" \| "skip" \| "complete" }` | شمارش رویداد (204) |
+| GET/POST/PATCH/DELETE | `/api/admin/ads[/:id]` با هدر `X-Admin-Token: $ADMIN_TOKEN` | مدیریت کمپین‌ها (هنوز پنل ادمین ندارد؛ با curl) |
+
+متریک: `ako_ad_events_total{type=…}` در `/api/metrics` و نمودار «تبلیغات» در داشبورد «نمای کلی» Grafana.
+
+**تنظیمات:** `ADS_SEED=true` در حالت توسعه سه تبلیغ نمونه می‌سازد (یک ویدیو با تریلر Sintel و دو بنر). `ADMIN_TOKEN` کلید مدیریت است.
+
+**افزودن کمپین با curl:**
+```bash
+curl -X POST https://$DOMAIN/api/admin/ads -H "X-Admin-Token: $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"kind":"preroll","title":"نام کمپین","videoUrl":"https://…/ad.mp4","linkUrl":"https://…","skipAfterSeconds":10,"priority":10}'
+curl -X POST https://$DOMAIN/api/admin/ads -H "X-Admin-Token: $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"kind":"banner","title":"نام کمپین","imageUrl":"https://…/banner.jpg","linkUrl":"https://…"}'
+```

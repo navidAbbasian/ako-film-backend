@@ -20,6 +20,7 @@ export class MetricsService {
   readonly httpRequests: Counter<'method' | 'route' | 'status'>;
   readonly httpDuration: Histogram<'method' | 'route'>;
   readonly clientErrors: Counter<'source'>;
+  readonly adEvents: Counter<'type'>;
   private readonly torrentsActive: Gauge;
   private readonly torrentsMax: Gauge;
   private readonly torrentPeers: Gauge;
@@ -40,6 +41,12 @@ export class MetricsService {
       name: 'ako_client_errors_total',
       help: "Errors reported by users' browsers (window.onerror, player failures)",
       labelNames: ['source'] as const,
+      registers: [this.registry],
+    });
+    this.adEvents = new Counter({
+      name: 'ako_ad_events_total',
+      help: 'Ad events reported by players (impression, click, skip, complete)',
+      labelNames: ['type'] as const,
       registers: [this.registry],
     });
     this.httpDuration = new Histogram({
@@ -127,6 +134,10 @@ export class MetricsService {
     void this.torrentUpload;
     void this.ffmpegJobs;
     void this.ffmpegMax;
+  }
+
+  observeAdEvent(type: string) {
+    this.adEvents.inc({ type });
   }
 
   observeClientError(source: string) {

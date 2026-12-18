@@ -6,6 +6,7 @@ import {
   WatchProgress,
   WatchlistItem,
 } from '../library/library.entities';
+import { Ad } from '../ads/ad.entity';
 
 /**
  * Single source of truth for the database schema. Used by the app (see
@@ -23,7 +24,7 @@ export function dataSourceOptions(
     username: env.DB_USER || 'ako',
     password: env.DB_PASSWORD || 'ako_dev_password',
     database: env.DB_NAME || 'ako_film',
-    entities: [User, WatchProgress, WatchlistItem, LikedItem],
+    entities: [User, WatchProgress, WatchlistItem, LikedItem, Ad],
     // Compiled JS in dist/ at runtime; the CLI points at the same folder.
     migrations: [__dirname + '/migrations/*.{js,ts}'],
     migrationsTableName: 'migrations',

@@ -17,6 +17,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { ClientErrorsModule } from './monitoring/client-errors.module';
 import { loggerParams } from './monitoring/logging';
+import { AdsModule } from './ads/ads.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { loggerParams } from './monitoring/logging';
     SubtitlesModule,
     LibraryModule,
     DirectModule,
+    AdsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
